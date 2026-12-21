@@ -148,3 +148,32 @@ func postForm(ctx context.Context, endpoint string, form url.Values, v any) (int
 	}
 	return resp.StatusCode, nil
 }
+
+// ErrInvalidGrant means the refresh token was refused: the login expired,
+// was revoked, or the token was already used.
+var ErrInvalidGrant = errors.New("invalid_grant")
+
+// Refresh trades a refresh token for a new token set, as deskhat's public
+// client (no client secret). Only ErrInvalidGrant means the login is gone;
+// any other error (network, 5xx, invalid_client) says nothing about it.
+func Refresh(ctx context.Context, tokenURL, clientID, refreshToken string) (Token, error) {
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refreshToken},
+		"client_id":     {clientID},
+	}
+	var a tokenAnswer
+	status, err := postForm(ctx, tokenURL, form, &a)
+	if err != nil {
+		return Token{}, err
+	}
+	switch {
+	case a.Error == "invalid_grant":
+		return Token{}, ErrInvalidGrant
+	case a.Error != "":
+		return Token{}, fmt.Errorf("%s refused the renewal: %s", tokenURL, a.Error)
+	case status != http.StatusOK || a.AccessToken == "":
+		return Token{}, fmt.Errorf("%s answered HTTP %d", tokenURL, status)
+	}
+	return a.Token, nil
+}

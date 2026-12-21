@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -38,6 +39,18 @@ type fakeService struct {
 	requests []string // "METHOD /path" of every request, in order
 	device   *fakeDevice
 	polls    int // device-flow token requests so far
+	refresh  fakeRefresh
+}
+
+// fakeRefresh is the refresh-token grant's state. Refresh tokens are single
+// use: a reused or unknown one gets invalid_grant, so a renewal race shows.
+type fakeRefresh struct {
+	ClientID string
+	User     fakeUser
+	Live     map[string]bool // refresh tokens that may still be used
+	Mode     string          // "" answers; "500" fails with HTTP 500
+	Attempts int             // refresh-token grant requests
+	Issued   int             // tokens issued by refresh
 }
 
 // fakeDevice scripts one device-flow login. Each poll of the token endpoint
@@ -277,8 +290,74 @@ func (s *fakeService) deviceCode(w http.ResponseWriter, r *http.Request) {
 
 // deviceToken answers the device-code grant as GitLab does: errors with
 // status 400. (GitHub sends them with 200; deskhat reads the body either way.)
+// allowRefresh makes refreshToken usable once, for user, by clientID.
+func (s *fakeService) allowRefresh(clientID, refreshToken string, u fakeUser) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh.ClientID, s.refresh.User = clientID, u
+	if s.refresh.Live == nil {
+		s.refresh.Live = map[string]bool{}
+	}
+	s.refresh.Live[refreshToken] = true
+}
+
+// revokeRefresh makes every refresh token fail with invalid_grant.
+func (s *fakeService) revokeRefresh() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh.Live = map[string]bool{}
+}
+
+func (s *fakeService) setRefreshMode(mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh.Mode = mode
+}
+
+func (s *fakeService) refreshCounts() (attempts, issued int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refresh.Attempts, s.refresh.Issued
+}
+
+func (s *fakeService) refreshGrant(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh.Attempts++
+	w.Header().Set("Content-Type", "application/json")
+	if s.refresh.Mode == "500" {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"message":"500 Internal Server Error"}`))
+		return
+	}
+	if r.PostForm.Get("client_id") != s.refresh.ClientID || r.PostForm.Get("client_secret") != "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":"invalid_client"}`))
+		return
+	}
+	old := r.PostForm.Get("refresh_token")
+	if !s.refresh.Live[old] {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"invalid_grant","error_description":"The provided authorization grant is invalid, expired, revoked, or was issued to another client."}`))
+		return
+	}
+	delete(s.refresh.Live, old)
+	s.refresh.Issued++
+	n := s.refresh.Issued
+	token, refresh := fmt.Sprintf("renewed-token-%d", n), fmt.Sprintf("renewed-refresh-%d", n)
+	s.tokens[token] = s.refresh.User
+	s.refresh.Live[refresh] = true
+	json.NewEncoder(w).Encode(map[string]any{
+		"access_token": token, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 7200,
+	})
+}
+
 func (s *fakeService) deviceToken(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		s.refreshGrant(w, r)
+		return
+	}
 	s.mu.Lock()
 	d := s.device
 	step := "unexpected"

@@ -21,7 +21,8 @@ func runCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		return 2
 	}
 	acct, op := args[0], args[1]
-	if _, err := readCredentialRequest(stdin); err != nil {
+	req, err := readCredentialRequest(stdin)
+	if err != nil {
 		return quit(stdout, stderr, acct, err)
 	}
 	if op != "get" {
@@ -37,7 +38,17 @@ func runCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	if !ok {
 		return quit(stdout, stderr, acct, fmt.Errorf("unknown service %q", name.Service))
 	}
-	secret, err := loadSecret(name, stderr)
+	// The token endpoint is on the account's host, reached with the scheme
+	// git is using for it.
+	scheme := req["protocol"]
+	if scheme == "" {
+		scheme = "https"
+	}
+	base, err := account.ParseBase(scheme + "://" + name.Host)
+	if err != nil {
+		return quit(stdout, stderr, acct, err)
+	}
+	secret, err := loadSecret(name, adapter, base, stderr)
 	if err != nil {
 		return quit(stdout, stderr, acct, err)
 	}
@@ -45,12 +56,12 @@ func runCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	return 0
 }
 
-func loadSecret(name account.Name, stderr io.Writer) (tokenstore.Secret, error) {
+func loadSecret(name account.Name, adapter service.Adapter, base account.Base, stderr io.Writer) (tokenstore.Secret, error) {
 	stores, err := tokenstore.Open(storeTimeout(stderr))
 	if err != nil {
 		return tokenstore.Secret{}, err
 	}
-	s, _, err := stores.Get(name.String())
+	s, err := freshSecret(stores, adapter, base, name.String(), stderr)
 	if errors.Is(err, tokenstore.ErrNotFound) {
 		return s, fmt.Errorf("%w; run deskhat setup in the workspace to log in again", err)
 	}

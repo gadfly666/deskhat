@@ -2,8 +2,10 @@ package tokenstore
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -53,4 +55,30 @@ func (s Stores) Get(account string) (Secret, string, error) {
 	}
 	sec, err := s.OS.Get(account)
 	return sec, s.OS.Kind(), err
+}
+
+// Put writes the account's secret back to where it was read from: "file",
+// or the OS store's kind. One write replaces the whole value.
+func (s Stores) Put(where, account string, sec Secret) error {
+	if where == "file" {
+		return s.File.Set(account, sec)
+	}
+	if s.OS == nil || s.OS.Kind() != where {
+		return fmt.Errorf("no %s token store here", where)
+	}
+	return s.OS.Set(account, sec)
+}
+
+// Writable reports why the store at where can't be written now, if so.
+func (s Stores) Writable(where string) error {
+	if where == "file" {
+		if err := syscall.Access(s.File.Dir, 2 /* W_OK */); err != nil {
+			return fmt.Errorf("the token folder %s is not writable: %w", s.File.Dir, err)
+		}
+		return nil
+	}
+	if s.OS == nil {
+		return s.NoOS
+	}
+	return s.OS.Check()
 }
