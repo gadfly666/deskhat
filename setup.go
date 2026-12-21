@@ -17,10 +17,8 @@ import (
 	"github.com/gadfly666/deskhat/internal/gitconfig"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
-
-// workspaceConfigName is the git config file setup writes in a workspace.
-const workspaceConfigName = ".gitconfig"
 
 type setupOptions struct {
 	gitlab, github bool
@@ -95,6 +93,13 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	existing, err := ws.List()
+	if err != nil {
+		return fmt.Errorf("reading existing workspaces: %w", err)
+	}
+	if err := ws.CheckNesting(workspace, existing); err != nil {
+		return err
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("finding deskhat's own path: %w", err)
@@ -128,11 +133,11 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fmt.Errorf("storing the token: %w", err)
 	}
 
-	cfgPath := filepath.Join(workspace, workspaceConfigName)
+	cfgPath := filepath.Join(workspace, ws.ConfigName)
 	if err := writeWorkspaceConfig(gitconfig.File(cfgPath), self, base, name, user); err != nil {
 		return err
 	}
-	if err := gitconfig.Global().Set("includeIf.gitdir:"+workspace+"/.path", cfgPath); err != nil {
+	if err := gitconfig.Global().Set(ws.IncludeKey(workspace), cfgPath); err != nil {
 		return err
 	}
 
@@ -150,14 +155,14 @@ func writeWorkspaceConfig(cfg gitconfig.Config, self string, base account.Base, 
 		func() error { return cfg.Set("user.name", user.Name) },
 		func() error { return cfg.Set("user.email", user.Email) },
 		// An empty helper first clears any global helper for this host.
-		func() error { return cfg.UnsetAll(helperKey) },
-		func() error { return cfg.Add(helperKey, "") },
-		func() error { return cfg.Add(helperKey, "!"+shellQuote(self)+" credential "+name.String()) },
+		func() error {
+			return cfg.SetAll(helperKey, []string{"", "!" + shellQuote(self) + " credential " + name.String()})
+		},
 		// SSH-style URLs for the host go over HTTPS instead, so pasted
 		// git@host: URLs use the account too.
-		func() error { return cfg.UnsetAll(rewriteKey) },
-		func() error { return cfg.Add(rewriteKey, "git@"+base.SSHHost()+":") },
-		func() error { return cfg.Add(rewriteKey, "ssh://git@"+base.SSHHost()+"/") },
+		func() error {
+			return cfg.SetAll(rewriteKey, []string{"git@" + base.SSHHost() + ":", "ssh://git@" + base.SSHHost() + "/"})
+		},
 		func() error { return cfg.Set("deskhat."+name.Service+".url", base.URL()) },
 		func() error { return cfg.Set("deskhat."+name.Service+".account", name.Username) },
 	}

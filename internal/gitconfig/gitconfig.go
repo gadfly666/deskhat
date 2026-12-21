@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,65 @@ func (c Config) Set(key, value string) error {
 func (c Config) Add(key, value string) error {
 	_, err := c.git("--add", key, value)
 	return err
+}
+
+// GetAll returns every value of key, in file order; none when it is unset.
+func (c Config) GetAll(key string) ([]string, error) {
+	out, err := c.git("--null", "--get-all", key)
+	if exitCode(err) == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return splitNull(out), nil
+}
+
+// SetAll makes key hold exactly values, in order. It writes nothing when
+// they are already there, so the file stays byte-identical on a re-run.
+func (c Config) SetAll(key string, values []string) error {
+	have, err := c.GetAll(key)
+	if err != nil {
+		return err
+	}
+	if slices.Equal(have, values) {
+		return nil
+	}
+	if err := c.UnsetAll(key); err != nil {
+		return err
+	}
+	for _, v := range values {
+		if err := c.Add(key, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Entry is one key and value.
+type Entry struct{ Key, Value string }
+
+// GetRegexp returns every entry whose key matches pattern (git lowercases
+// section and key names, but keeps subsections as written).
+func (c Config) GetRegexp(pattern string) ([]Entry, error) {
+	out, err := c.git("--null", "--get-regexp", pattern)
+	if exitCode(err) == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var entries []Entry
+	for _, item := range splitNull(out) {
+		k, v, _ := strings.Cut(item, "\n")
+		entries = append(entries, Entry{Key: k, Value: v})
+	}
+	return entries, nil
+}
+
+func splitNull(out string) []string {
+	items := strings.Split(out, "\x00")
+	return items[:len(items)-1] // output ends with a NUL
 }
 
 // UnsetAll removes every value of key. A missing key is not an error.
