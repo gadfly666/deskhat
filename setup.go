@@ -14,6 +14,7 @@ import (
 
 	"github.com/gadfly666/deskhat/internal/account"
 	"github.com/gadfly666/deskhat/internal/gitconfig"
+	"github.com/gadfly666/deskhat/internal/remotes"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
@@ -129,9 +130,31 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	switchRemotes(workspace, base, stdout, stderr)
+
 	fmt.Fprintf(stdout, "Workspace %s now uses %s account %s on %s.\n", workspace, svcName, user.Username, base.Host)
 	fmt.Fprintf(stdout, "Token stored in %s.\n", where)
 	return nil
+}
+
+// switchRemotes moves the SSH remotes of the workspace's repos to HTTPS. A
+// repo it can't change gets a warning; setup still succeeds.
+func switchRemotes(workspace string, base account.Base, stdout, stderr io.Writer) {
+	repos, err := remotes.Repos(workspace)
+	if err != nil {
+		fmt.Fprintf(stderr, "deskhat: warning: looking for repos in %s: %v\n", workspace, err)
+		return
+	}
+	sw := &remotes.Switcher{Base: base}
+	for _, repo := range repos {
+		changes, err := sw.Switch(repo)
+		for _, c := range changes {
+			fmt.Fprintf(stdout, "%s: remote %s %s %s -> %s\n", c.Repo, c.Remote, c.Key, c.From, c.To)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "deskhat: warning: switching the remotes of %s: %v\n", repo, err)
+		}
+	}
 }
 
 // writeWorkspaceConfig writes deskhat's keys one at a time, so any other
