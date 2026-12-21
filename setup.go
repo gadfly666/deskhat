@@ -39,7 +39,7 @@ func runSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.host, "H", "", "")
 	fs.BoolVar(&o.tokenStdin, "token-stdin", false, "")
 	fs.StringVar(&o.clientID, "client-id", "", "")
-	fs.StringVar(&o.store, "store", "os", "")
+	fs.StringVar(&o.store, "store", "", "") // "" keeps the current place, else the OS store
 	fs.StringVar(&o.browser, "b", "", "")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(stderr, "deskhat setup: %v\nRun 'deskhat setup --help' for the options.\n", err)
