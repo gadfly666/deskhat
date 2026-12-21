@@ -9,6 +9,10 @@ import (
 
 type gitlab struct{}
 
+// gitlabClientID is deskhat's OAuth application on gitlab.com
+// (non-confidential, device grant). Empty until it is registered.
+const gitlabClientID = ""
+
 func (gitlab) Name() string        { return "gitlab" }
 func (gitlab) DefaultHost() string { return "gitlab.com" }
 
@@ -17,6 +21,19 @@ func (gitlab) DefaultHost() string { return "gitlab.com" }
 func (gitlab) CredentialUsername() string { return "oauth2" }
 
 func (gitlab) TokenEnv(account.Base) string { return "GITLAB_TOKEN" }
+
+func (g gitlab) DeviceFlow(base account.Base) DeviceFlow {
+	f := DeviceFlow{
+		CodeURL:         base.URL() + "/oauth/authorize_device",
+		TokenURL:        base.URL() + "/oauth/token",
+		Scope:           "api read_user write_repository",
+		OpenCompleteURI: true,
+	}
+	if base.Host == g.DefaultHost() {
+		f.BuiltinClientID = gitlabClientID
+	}
+	return f
+}
 
 func (gitlab) WhoAmI(ctx context.Context, base account.Base, token string) (User, error) {
 	var u struct {

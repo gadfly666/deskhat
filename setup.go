@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/gadfly666/deskhat/internal/account"
 	"github.com/gadfly666/deskhat/internal/gitconfig"
@@ -106,36 +104,9 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	// A token on stdin is a fresh login. Without one, a workspace already
-	// set up for this host reuses its account's stored token: re-running
-	// setup, for instance to move the token with --store, needs no login.
-	var secret tokenstore.Secret
-	if o.tokenStdin {
-		token, err := readToken(stdin)
-		if err != nil {
-			return err
-		}
-		secret = tokenstore.Secret{Token: token}
-	} else {
-		prev, ok := previousAccount(workspace, svcName, base)
-		if !ok {
-			return errors.New("browser login is not implemented yet; use --token-stdin")
-		}
-		secret, _, err = stores.Get(prev.String())
-		if err != nil {
-			return fmt.Errorf("reusing the stored token of %s: %w; log in again with --token-stdin", prev, err)
-		}
-	}
-	token := secret.Token
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	user, err := adapter.WhoAmI(ctx, base, token)
-	if errors.Is(err, service.ErrTokenRejected) {
-		return fmt.Errorf("%s rejected the token; check that it is valid, not expired, and has the scopes deskhat needs", base.Host)
-	}
+	secret, user, err := login(o, adapter, base, workspace, stores, stdin, stderr)
 	if err != nil {
-		return fmt.Errorf("asking %s who the token belongs to: %w", base.Host, err)
+		return err
 	}
 	if user.Email == "" {
 		if user.FallbackEmail == "" {

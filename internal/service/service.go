@@ -38,6 +38,24 @@ type Adapter interface {
 	// TokenEnv is the environment variable the service's CLI reads its
 	// token from, for a host.
 	TokenEnv(base account.Base) string
+	// DeviceFlow describes the service's OAuth device-flow login on a host.
+	DeviceFlow(base account.Base) DeviceFlow
+}
+
+// DeviceFlow is how a service runs the OAuth device flow on one host.
+type DeviceFlow struct {
+	CodeURL  string // device authorization endpoint
+	TokenURL string // token endpoint
+	Scope    string
+	// BuiltinClientID is deskhat's own OAuth app on the service's default
+	// host; empty on other hosts, or until the app is registered.
+	BuiltinClientID string
+	// OpenCompleteURI opens verification_uri_complete, which has the code
+	// filled in, instead of verification_uri.
+	OpenCompleteURI bool
+	// CopyCode copies the code to the clipboard (macOS), for services
+	// whose page asks for it.
+	CopyCode bool
 }
 
 // ErrTokenRejected means the host refused the token.

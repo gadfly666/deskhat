@@ -9,6 +9,10 @@ import (
 
 type github struct{}
 
+// githubClientID is deskhat's GitHub OAuth App (device flow enabled).
+// Empty until it is registered.
+const githubClientID = ""
+
 func (github) Name() string        { return "github" }
 func (github) DefaultHost() string { return "github.com" }
 
@@ -23,6 +27,20 @@ func (github) TokenEnv(base account.Base) string {
 		return "GH_TOKEN"
 	}
 	return "GH_ENTERPRISE_TOKEN"
+}
+
+// DeviceFlow: no offline_access, so github.com tokens don't expire.
+func (g github) DeviceFlow(base account.Base) DeviceFlow {
+	f := DeviceFlow{
+		CodeURL:  base.URL() + "/login/device/code",
+		TokenURL: base.URL() + "/login/oauth/access_token",
+		Scope:    "repo read:org gist workflow",
+		CopyCode: true,
+	}
+	if base.Host == g.DefaultHost() {
+		f.BuiltinClientID = githubClientID
+	}
+	return f
 }
 
 // apiURL is https://api.github.com for github.com and <base>/api/v3 for

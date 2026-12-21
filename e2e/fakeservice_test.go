@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,23 @@ type fakeService struct {
 	tokens   map[string]fakeUser
 	gitToken string   // the only token the git server accepts
 	requests []string // "METHOD /path" of every request, in order
+	device   *fakeDevice
+	polls    int // device-flow token requests so far
+}
+
+// fakeDevice scripts one device-flow login. Each poll of the token endpoint
+// takes the next step: "pending", "slow_down", "expired", "denied" or "ok".
+// "ok" issues Token (which addToken must know) with RefreshToken and
+// ExpiresIn.
+type fakeDevice struct {
+	ClientID     string
+	UserCode     string
+	Steps        []string
+	Token        string
+	RefreshToken string
+	ExpiresIn    int
+	// Requests holds the form of every device-code request.
+	Requests []url.Values
 }
 
 func newFakeService(t *testing.T) *fakeService {
@@ -53,6 +71,10 @@ func newFakeService(t *testing.T) *fakeService {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/user", s.gitlabUser)
 	mux.HandleFunc("GET /api/v3/user", s.githubUser)
+	mux.HandleFunc("POST /oauth/authorize_device", s.deviceCode)    // GitLab
+	mux.HandleFunc("POST /login/device/code", s.deviceCode)         // GitHub
+	mux.HandleFunc("POST /oauth/token", s.deviceToken)              // GitLab
+	mux.HandleFunc("POST /login/oauth/access_token", s.deviceToken) // GitHub
 	mux.Handle("/", s.requireGitToken(backend))
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -212,4 +234,91 @@ func (s *fakeService) githubUser(w http.ResponseWriter, r *http.Request) {
 		"name":  u.Name,
 		"email": email,
 	})
+}
+
+// setDevice scripts the next device-flow login.
+func (s *fakeService) setDevice(d *fakeDevice) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.device = d
+	s.polls = 0
+}
+
+func (s *fakeService) pollCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.polls
+}
+
+func (s *fakeService) deviceCode(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	s.mu.Lock()
+	d := s.device
+	if d != nil {
+		d.Requests = append(d.Requests, r.PostForm)
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if d == nil || r.PostForm.Get("client_id") != d.ClientID {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":"invalid_client"}`))
+		return
+	}
+	verify := s.URL + "/device"
+	json.NewEncoder(w).Encode(map[string]any{
+		"device_code":               "dev-" + d.UserCode,
+		"user_code":                 d.UserCode,
+		"verification_uri":          verify,
+		"verification_uri_complete": verify + "?user_code=" + d.UserCode,
+		"expires_in":                300,
+		"interval":                  0, // poll at once: keeps the tests fast
+	})
+}
+
+// deviceToken answers the device-code grant as GitLab does: errors with
+// status 400. (GitHub sends them with 200; deskhat reads the body either way.)
+func (s *fakeService) deviceToken(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	s.mu.Lock()
+	d := s.device
+	step := "unexpected"
+	if d != nil && r.PostForm.Get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code" &&
+		r.PostForm.Get("client_id") == d.ClientID && r.PostForm.Get("device_code") == "dev-"+d.UserCode {
+		if s.polls < len(d.Steps) {
+			step = d.Steps[s.polls]
+		}
+		s.polls++
+	}
+	s.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	fail := func(code string, extra map[string]any) {
+		body := map[string]any{"error": code}
+		for k, v := range extra {
+			body[k] = v
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(body)
+	}
+	switch step {
+	case "pending":
+		fail("authorization_pending", nil)
+	case "slow_down":
+		fail("slow_down", map[string]any{"interval": 1})
+	case "expired":
+		fail("expired_token", nil)
+	case "denied":
+		fail("access_denied", nil)
+	case "ok":
+		body := map[string]any{"access_token": d.Token, "token_type": "Bearer", "scope": r.PostForm.Get("scope")}
+		if d.RefreshToken != "" {
+			body["refresh_token"] = d.RefreshToken
+		}
+		if d.ExpiresIn > 0 {
+			body["expires_in"] = d.ExpiresIn
+		}
+		json.NewEncoder(w).Encode(body)
+	default:
+		fail("invalid_grant", nil)
+	}
 }
