@@ -80,14 +80,9 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	switch o.store {
-	case "file":
-	case "os":
-		return errors.New("the OS secret store is not implemented yet; use --store file")
+	case "", "os", "file":
 	default:
 		return fmt.Errorf("--store must be os or file, not %q", o.store)
-	}
-	if !o.tokenStdin {
-		return errors.New("browser login is not implemented yet; use --token-stdin")
 	}
 
 	workspace, err := workspaceFolder()
@@ -106,10 +101,32 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fmt.Errorf("finding deskhat's own path: %w", err)
 	}
 
-	token, err := readToken(stdin)
+	stores, err := tokenstore.Open(storeTimeout(stderr))
 	if err != nil {
 		return err
 	}
+
+	// A token on stdin is a fresh login. Without one, a workspace already
+	// set up for this host reuses its account's stored token: re-running
+	// setup, for instance to move the token with --store, needs no login.
+	var secret tokenstore.Secret
+	if o.tokenStdin {
+		token, err := readToken(stdin)
+		if err != nil {
+			return err
+		}
+		secret = tokenstore.Secret{Token: token}
+	} else {
+		prev, ok := previousAccount(workspace, svcName, base)
+		if !ok {
+			return errors.New("browser login is not implemented yet; use --token-stdin")
+		}
+		secret, _, err = stores.Get(prev.String())
+		if err != nil {
+			return fmt.Errorf("reusing the stored token of %s: %w; log in again with --token-stdin", prev, err)
+		}
+	}
+	token := secret.Token
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -128,13 +145,9 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	name := account.Name{Service: svcName, Host: base.Host, Username: user.Username}
 
-	dir, err := tokenstore.DefaultFileDir()
+	where, err := storeToken(stores, o.store, name.String(), secret, stderr)
 	if err != nil {
 		return err
-	}
-	store := tokenstore.File{Dir: dir}
-	if err := store.Set(name.String(), tokenstore.Secret{Token: token}); err != nil {
-		return fmt.Errorf("storing the token: %w", err)
 	}
 
 	cfgPath := filepath.Join(workspace, ws.ConfigName)
@@ -146,7 +159,7 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "Workspace %s now uses %s account %s on %s.\n", workspace, svcName, user.Username, base.Host)
-	fmt.Fprintf(stdout, "Token stored in the file %s.\n", store.Path(name.String()))
+	fmt.Fprintf(stdout, "Token stored in %s.\n", where)
 	return nil
 }
 

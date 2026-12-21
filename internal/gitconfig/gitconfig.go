@@ -39,6 +39,18 @@ func (c Config) Add(key, value string) error {
 	return err
 }
 
+// Get returns the last value of key, and whether it is set.
+func (c Config) Get(key string) (string, bool, error) {
+	out, err := c.git("--get", key)
+	if exitCode(err) == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.TrimSuffix(out, "\n"), true, nil
+}
+
 // GetAll returns every value of key, in file order; none when it is unset.
 func (c Config) GetAll(key string) ([]string, error) {
 	out, err := c.git("--null", "--get-all", key)

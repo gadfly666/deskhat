@@ -7,10 +7,14 @@
 //
 // As ssh it does not read stdin, which callers keep open as a session.
 //
+// A call no rule matches exits 0 with no output, except for security,
+// secret-tool and busctl, which imitate the real tools (see emulate.go) so
+// that what one call stores the next can read.
+//
 // Both files live in $FAKE_STATE_DIR:
 //
-//	scenario.json  {"<name>": [rule, ...]}; first matching rule answers,
-//	               no match exits 0 with no output
+//	scenario.json  {"<name>": [rule, ...]}; first matching rule answers
+//	secrets.json   the imitated tools' stored secrets
 //	calls.jsonl    one JSON object per call: name, args, stdin, env
 package main
 
@@ -86,6 +90,9 @@ func run() int {
 		os.Stdout.WriteString(r.Stdout)
 		os.Stderr.WriteString(r.Stderr)
 		return r.Exit
+	}
+	if code, ok := emulate(dir, name, args, string(stdin)); ok {
+		return code
 	}
 	return 0
 }

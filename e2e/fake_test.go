@@ -51,6 +51,11 @@ func TestFakeLogsArgvAndStdinAndFollowsScenario(t *testing.T) {
 
 func TestFakeAnswersUnderEveryName(t *testing.T) {
 	e := newEnv(t)
+	s := scenario{}
+	for _, name := range fakeNames {
+		s[name] = []rule{{ArgsPrefix: []string{"--probe"}}}
+	}
+	e.writeScenario(s)
 	for _, name := range fakeNames {
 		if r := e.run(runOpts{}, name, "--probe"); r.Code != 0 {
 			t.Errorf("%s: %s", name, r)

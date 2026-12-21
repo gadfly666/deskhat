@@ -340,3 +340,33 @@ func (c call) env(key string) (string, bool) {
 	}
 	return "", false
 }
+
+// fakeSecrets returns what the fake security and secret-tool hold, keyed
+// "keychain service=<s> account=<a>" or "secret-service <k>=<v> ...".
+func (e *testEnv) fakeSecrets() map[string]string {
+	e.t.Helper()
+	secrets := map[string]string{}
+	b, err := os.ReadFile(filepath.Join(e.fakeDir, "secrets.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return secrets
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &secrets); err != nil {
+		e.t.Fatal(err)
+	}
+	return secrets
+}
+
+// callsNamed returns the logged calls of one fake tool.
+func (e *testEnv) callsNamed(name string) []call {
+	e.t.Helper()
+	var out []call
+	for _, c := range e.calls() {
+		if c.Name == name {
+			out = append(out, c)
+		}
+	}
+	return out
+}
