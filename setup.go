@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -63,7 +64,7 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	case o.gitlab:
 		svcName = "gitlab"
 	case o.github:
-		return errors.New("--github is not implemented yet")
+		svcName = "github"
 	default:
 		return errors.New("choose a service with --gitlab or --github")
 	}
@@ -114,13 +115,16 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	defer cancel()
 	user, err := adapter.WhoAmI(ctx, base, token)
 	if errors.Is(err, service.ErrTokenRejected) {
-		return fmt.Errorf("%s rejected the token; check that it is valid and has the api scope", base.Host)
+		return fmt.Errorf("%s rejected the token; check that it is valid, not expired, and has the scopes deskhat needs", base.Host)
 	}
 	if err != nil {
 		return fmt.Errorf("asking %s who the token belongs to: %w", base.Host, err)
 	}
 	if user.Email == "" {
-		return fmt.Errorf("%s did not give an email for %s, so commits can't be attributed", base.Host, user.Username)
+		if user.FallbackEmail == "" {
+			return fmt.Errorf("%s did not give an email for %s, so commits can't be attributed", base.Host, user.Username)
+		}
+		user.Email = chooseEmail(base, user, stderr)
 	}
 	name := account.Name{Service: svcName, Host: base.Host, Username: user.Username}
 
@@ -172,6 +176,27 @@ func writeWorkspaceConfig(cfg gitconfig.Config, self string, base account.Base, 
 		}
 	}
 	return nil
+}
+
+// chooseEmail picks a commit email for an account whose email is private.
+// On a terminal it offers the fallback (noreply) address or takes another;
+// otherwise it uses the fallback and says so.
+func chooseEmail(base account.Base, user service.User, stderr io.Writer) string {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s keeps %s's email private; commits will use the noreply address %s.\n"+
+			"To use another address, run: git config --file <workspace>/.gitconfig user.email <address>\n",
+			base.Host, user.Username, user.FallbackEmail)
+		return user.FallbackEmail
+	}
+	defer tty.Close()
+	fmt.Fprintf(tty, "%s keeps %s's email private.\nCommit email [%s]: ", base.Host, user.Username, user.FallbackEmail)
+	line, _ := bufio.NewReader(tty).ReadString('\n')
+	if email := strings.TrimSpace(line); email != "" {
+		return email
+	}
+	fmt.Fprintf(stderr, "Commits will use the noreply address %s.\n", user.FallbackEmail)
+	return user.FallbackEmail
 }
 
 // workspaceFolder is the current folder, symlinks resolved, refused when it

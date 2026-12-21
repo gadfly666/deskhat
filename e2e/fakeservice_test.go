@@ -15,6 +15,7 @@ import (
 
 // fakeUser is an account on the fake service.
 type fakeUser struct {
+	ID          int
 	Username    string
 	Name        string
 	Email       string // GitLab's email
@@ -32,7 +33,8 @@ type fakeService struct {
 	gitRoot  string // folder holding the bare repos
 	mu       sync.Mutex
 	tokens   map[string]fakeUser
-	gitToken string // the only token the git server accepts
+	gitToken string   // the only token the git server accepts
+	requests []string // "METHOD /path" of every request, in order
 }
 
 func newFakeService(t *testing.T) *fakeService {
@@ -50,8 +52,14 @@ func newFakeService(t *testing.T) *fakeService {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/user", s.gitlabUser)
+	mux.HandleFunc("GET /api/v3/user", s.githubUser)
 	mux.Handle("/", s.requireGitToken(backend))
-	s.Server = httptest.NewServer(mux)
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.requests = append(s.requests, r.Method+" "+r.URL.Path)
+		s.mu.Unlock()
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(s.Close)
 	return s
 }
@@ -137,6 +145,13 @@ func (s *fakeService) addToken(token string, u fakeUser) {
 	s.tokens[token] = u
 }
 
+// requestLog returns "METHOD /path" for every request so far.
+func (s *fakeService) requestLog() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.requests...)
+}
+
 // hostPort is the server's host as git and deskhat name it: 127.0.0.1:<port>.
 func (s *fakeService) hostPort() string {
 	return strings.TrimPrefix(s.URL, "http://")
@@ -168,5 +183,33 @@ func (s *fakeService) gitlabUser(w http.ResponseWriter, r *http.Request) {
 		"name":         u.Name,
 		"email":        u.Email,
 		"commit_email": u.CommitEmail,
+	})
+}
+
+// githubUser answers GitHub's GET /user. A user with no public email gets
+// "email": null, as GitHub sends it.
+func (s *fakeService) githubUser(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		token, ok = strings.CutPrefix(r.Header.Get("Authorization"), "token ")
+	}
+	s.mu.Lock()
+	u, known := s.tokens[token]
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if !ok || !known {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"message":"Bad credentials"}`))
+		return
+	}
+	var email any
+	if u.Email != "" {
+		email = u.Email
+	}
+	json.NewEncoder(w).Encode(map[string]any{
+		"id":    u.ID,
+		"login": u.Username,
+		"name":  u.Name,
+		"email": email,
 	})
 }

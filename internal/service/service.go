@@ -20,6 +20,9 @@ type User struct {
 	Username string
 	Name     string // display name, for user.name
 	Email    string // commit email, for user.email; may be empty
+	// FallbackEmail is an address commits can use when Email is empty,
+	// such as GitHub's noreply address; empty when the service has none.
+	FallbackEmail string
 }
 
 // Adapter describes one service.
@@ -32,6 +35,9 @@ type Adapter interface {
 	CredentialUsername() string
 	// WhoAmI asks the host's API who the token belongs to.
 	WhoAmI(ctx context.Context, base account.Base, token string) (User, error)
+	// TokenEnv is the environment variable the service's CLI reads its
+	// token from, for a host.
+	TokenEnv(base account.Base) string
 }
 
 // ErrTokenRejected means the host refused the token.
@@ -39,6 +45,7 @@ var ErrTokenRejected = errors.New("the token was rejected")
 
 var adapters = map[string]Adapter{
 	"gitlab": gitlab{},
+	"github": github{},
 }
 
 // Lookup returns the adapter for a service name.

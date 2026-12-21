@@ -16,6 +16,8 @@ func (gitlab) DefaultHost() string { return "gitlab.com" }
 // its documented convention.
 func (gitlab) CredentialUsername() string { return "oauth2" }
 
+func (gitlab) TokenEnv(account.Base) string { return "GITLAB_TOKEN" }
+
 func (gitlab) WhoAmI(ctx context.Context, base account.Base, token string) (User, error) {
 	var u struct {
 		Username    string `json:"username"`
