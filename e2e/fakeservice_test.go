@@ -3,7 +3,11 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,22 +22,112 @@ type fakeUser struct {
 }
 
 // fakeService is a loopback HTTP server standing in for a service host. It
-// answers GitLab's who-am-I (/api/v4/user) for the tokens it knows. Later
-// tickets add the device-flow, token and GitHub endpoints.
+// answers GitLab's who-am-I (/api/v4/user) for the tokens it knows, and
+// serves bare git repos over smart HTTP (git http-backend behind CGI) to
+// clients sending the git token as their Basic-auth password. Later tickets
+// add the device-flow, token and GitHub endpoints.
 type fakeService struct {
 	*httptest.Server
-	mu     sync.Mutex
-	tokens map[string]fakeUser
+	t        *testing.T
+	gitRoot  string // folder holding the bare repos
+	mu       sync.Mutex
+	tokens   map[string]fakeUser
+	gitToken string // the only token the git server accepts
 }
 
 func newFakeService(t *testing.T) *fakeService {
 	t.Helper()
-	s := &fakeService{tokens: map[string]fakeUser{}}
+	s := &fakeService{t: t, gitRoot: t.TempDir(), tokens: map[string]fakeUser{}}
+	gitHome := t.TempDir()
+	backend := &cgi.Handler{
+		Path: filepath.Join(gitExecPath(t), "git-http-backend"),
+		Env: []string{
+			"GIT_PROJECT_ROOT=" + s.gitRoot,
+			"GIT_HTTP_EXPORT_ALL=1",
+			"GIT_CONFIG_NOSYSTEM=1",
+			"HOME=" + gitHome,
+		},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/user", s.gitlabUser)
+	mux.Handle("/", s.requireGitToken(backend))
 	s.Server = httptest.NewServer(mux)
 	t.Cleanup(s.Close)
 	return s
+}
+
+// requireGitToken lets a git request through only with the git token as the
+// Basic-auth password, and asks for credentials otherwise.
+func (s *fakeService) requireGitToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, password, ok := r.BasicAuth()
+		s.mu.Lock()
+		want := s.gitToken
+		s.mu.Unlock()
+		if !ok || want == "" || password != want {
+			w.Header().Set("WWW-Authenticate", `Basic realm="fake git"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// setGitToken sets the one token the git server accepts.
+func (s *fakeService) setGitToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gitToken = token
+}
+
+// addRepo creates a bare repo at <path>.git (e.g. "group/repo") holding one
+// commit with a README, and returns the repo's HTTP clone URL.
+func (s *fakeService) addRepo(path string) string {
+	s.t.Helper()
+	bare := filepath.Join(s.gitRoot, path+".git")
+	src := filepath.Join(s.t.TempDir(), "src")
+	gitHome := s.t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "--bare", bare},
+		{"init", "-q", "-b", "main", src},
+		{"-C", src, "commit", "-q", "--allow-empty", "-m", "first"},
+		{"-C", src, "push", "-q", bare, "main"},
+		{"-C", bare, "symbolic-ref", "HEAD", "refs/heads/main"},
+	} {
+		cmd := exec.Command(filepath.Join(gitBinDir, "git"), args...)
+		cmd.Env = []string{
+			"HOME=" + gitHome, "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			s.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	return s.URL + "/" + path + ".git"
+}
+
+var (
+	gitExecPathOnce sync.Once
+	gitExecPathDir  string
+)
+
+// gitExecPath is real git's helper folder, which holds git-http-backend.
+func gitExecPath(t *testing.T) string {
+	t.Helper()
+	gitExecPathOnce.Do(func() {
+		cmd := exec.Command(filepath.Join(gitBinDir, "git"), "--exec-path")
+		cmd.Env = []string{"HOME=" + os.TempDir()}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git --exec-path: %v", err)
+		}
+		gitExecPathDir = strings.TrimSpace(string(out))
+	})
+	if gitExecPathDir == "" {
+		t.Fatal("git --exec-path gave nothing")
+	}
+	return gitExecPathDir
 }
 
 // addToken makes token valid for user.

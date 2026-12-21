@@ -45,6 +45,21 @@ func (b Base) URL() string {
 	return b.Scheme + "://" + b.Host
 }
 
+// SSHHost is the host as SSH-style URLs name it: the hostname without the
+// HTTPS port, since the SSH port is a different one. IPv6 addresses keep
+// their brackets.
+func (b Base) SSHHost() string {
+	h := b.Host
+	if strings.HasPrefix(h, "[") {
+		end := strings.Index(h, "]")
+		return h[:end+1]
+	}
+	if i := strings.LastIndex(h, ":"); i >= 0 {
+		return h[:i]
+	}
+	return h
+}
+
 // ParseBase reads a -H value: a host (gitlab.example.com, host:8443) or a
 // full base URL with scheme and port. Plain http:// is accepted only for
 // loopback hosts.

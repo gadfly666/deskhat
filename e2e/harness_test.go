@@ -14,8 +14,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
+
+// runTimeout bounds every subprocess a test runs.
+const runTimeout = 30 * time.Second
 
 // testVersion is stamped into the deskhat binary under test.
 const testVersion = "v9.9.9-test"
@@ -217,9 +222,21 @@ func (e *testEnv) runProgram(o runOpts, path string, args ...string) result {
 		cmd.Dir = e.Home
 	}
 	cmd.Stdin = strings.NewReader(o.Stdin)
+	// A new session has no controlling terminal, so nothing run here can
+	// prompt on the developer's terminal: a prompt fails instead.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		e.t.Fatalf("starting %s: %v", filepath.Base(path), err)
+	}
+	timer := time.AfterFunc(runTimeout, func() { cmd.Process.Kill() })
+	err := cmd.Wait()
+	if !timer.Stop() {
+		e.t.Fatalf("%s %q did not finish within %s (waiting on a prompt?)\nstdout:\n%s\nstderr:\n%s",
+			filepath.Base(path), args, runTimeout, stdout.String(), stderr.String())
+	}
 	r := result{Stdout: stdout.String(), Stderr: stderr.String()}
 	var exitErr *exec.ExitError
 	switch {

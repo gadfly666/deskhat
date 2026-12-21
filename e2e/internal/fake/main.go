@@ -5,6 +5,8 @@
 // writes. Every call's argv, stdin and environment are appended to a log the
 // test reads.
 //
+// As ssh it does not read stdin, which callers keep open as a session.
+//
 // Both files live in $FAKE_STATE_DIR:
 //
 //	scenario.json  {"<name>": [rule, ...]}; first matching rule answers,
@@ -55,10 +57,15 @@ func run() int {
 		return 99
 	}
 
-	stdin, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "fake %s: reading stdin: %v\n", name, err)
-		return 99
+	// ssh doesn't wait for its stdin to close: git keeps it open as the
+	// session's input, so reading it to the end would never return.
+	var stdin []byte
+	if name != "ssh" {
+		var err error
+		if stdin, err = io.ReadAll(os.Stdin); err != nil {
+			fmt.Fprintf(os.Stderr, "fake %s: reading stdin: %v\n", name, err)
+			return 99
+		}
 	}
 
 	if err := logCall(dir, call{Name: name, Args: args, Stdin: string(stdin), Env: os.Environ()}); err != nil {

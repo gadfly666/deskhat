@@ -145,6 +145,7 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 // key in the file survives.
 func writeWorkspaceConfig(cfg gitconfig.Config, self string, base account.Base, name account.Name, user service.User) error {
 	helperKey := "credential." + base.URL() + ".helper"
+	rewriteKey := "url." + base.URL() + "/.insteadOf"
 	steps := []func() error{
 		func() error { return cfg.Set("user.name", user.Name) },
 		func() error { return cfg.Set("user.email", user.Email) },
@@ -152,6 +153,11 @@ func writeWorkspaceConfig(cfg gitconfig.Config, self string, base account.Base, 
 		func() error { return cfg.UnsetAll(helperKey) },
 		func() error { return cfg.Add(helperKey, "") },
 		func() error { return cfg.Add(helperKey, "!"+shellQuote(self)+" credential "+name.String()) },
+		// SSH-style URLs for the host go over HTTPS instead, so pasted
+		// git@host: URLs use the account too.
+		func() error { return cfg.UnsetAll(rewriteKey) },
+		func() error { return cfg.Add(rewriteKey, "git@"+base.SSHHost()+":") },
+		func() error { return cfg.Add(rewriteKey, "ssh://git@"+base.SSHHost()+"/") },
 		func() error { return cfg.Set("deskhat."+name.Service+".url", base.URL()) },
 		func() error { return cfg.Set("deskhat."+name.Service+".account", name.Username) },
 	}
