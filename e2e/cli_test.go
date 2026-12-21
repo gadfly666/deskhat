@@ -62,11 +62,25 @@ func TestSetupHelpListsItsOptions(t *testing.T) {
 
 func TestUnimplementedCommandsSaySo(t *testing.T) {
 	e := newEnv(t)
-	for _, c := range commands {
+	for _, c := range [][]string{{"list"}, {"clean"}, {"doctor"}, {"shim", "install"}} {
 		r := e.deskhat(c...)
 		if r.Code != 1 || !strings.Contains(r.Stderr, "not implemented yet") {
 			t.Errorf("deskhat %s:\n%s", strings.Join(c, " "), r)
 		}
+	}
+}
+
+func TestSetupNeedsAService(t *testing.T) {
+	e := newEnv(t)
+	dir := e.newWorkspaceDir("client")
+	for _, args := range [][]string{{"setup"}, {"setup", "--gitlab", "--github"}} {
+		r := e.deskhatWith(runOpts{Dir: dir}, args...)
+		if r.Code != 1 || !strings.Contains(r.Stderr, "--gitlab") {
+			t.Errorf("deskhat %s:\n%s", strings.Join(args, " "), r)
+		}
+	}
+	if r := e.deskhatWith(runOpts{Dir: dir}, "setup", "--bogus"); r.Code != 2 {
+		t.Errorf("an unknown setup option should be a usage error:\n%s", r)
 	}
 }
 

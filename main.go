@@ -20,7 +20,7 @@ type command struct {
 	usage    string // arguments after the name, for the Usage line
 	help     string
 	internal bool // left out of the command list in deskhat --help
-	run      func(args []string) int
+	run      func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 }
 
 var commands = []command{
@@ -42,7 +42,7 @@ Options:
   --store os|file     Keep the token in the OS secret store (default) or in a
                       file readable only by you
   -b browser          On macOS, the browser to open for the login`,
-		run: notImplemented("setup"),
+		run: runSetup,
 	},
 	{
 		name:    "list",
@@ -85,15 +85,15 @@ profile edit.`,
 		usage:    "<service>:<host>:<username> get|store|erase",
 		help:     `Speaks git's credential protocol for one account.`,
 		internal: true,
-		run:      notImplemented("credential"),
+		run:      runCredential,
 	},
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		writeUsage(stderr)
 		return 2
@@ -128,7 +128,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
-	return c.run(rest)
+	return c.run(rest, stdin, stdout, stderr)
 }
 
 // findCommand matches the longest command name at the start of args.
@@ -178,9 +178,9 @@ func writeCommandHelp(w io.Writer, c command) {
 	}
 }
 
-func notImplemented(name string) func([]string) int {
-	return func([]string) int {
-		fmt.Fprintf(os.Stderr, "deskhat %s: not implemented yet\n", name)
+func notImplemented(name string) func([]string, io.Reader, io.Writer, io.Writer) int {
+	return func(_ []string, _ io.Reader, _, stderr io.Writer) int {
+		fmt.Fprintf(stderr, "deskhat %s: not implemented yet\n", name)
 		return 1
 	}
 }
