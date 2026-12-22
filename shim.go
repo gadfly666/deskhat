@@ -126,10 +126,7 @@ func currentAccount(svc string) (base account.Base, user string, ok bool, err er
 	if err != nil {
 		return base, "", false, fmt.Errorf("cannot read the workspaces from the global git config: %w", err)
 	}
-	for _, w := range all {
-		if cwd != w.Dir && !strings.HasPrefix(cwd, w.Dir+"/") {
-			continue
-		}
+	if w, in := ws.Containing(cwd, all); in {
 		cfg := gitconfig.File(w.Config)
 		url, ok1, err := cfg.Get("deskhat." + svc + ".url")
 		if err != nil {

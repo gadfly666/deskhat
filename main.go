@@ -71,8 +71,13 @@ Options:
 		summary: "Remove the current workspace's configuration",
 		help: `Removes the workspace's configuration, and the account's stored token once no
 other workspace uses it. Offers to restore the remotes' original URLs, and
-says how to revoke the account's access on the service.`,
-		run: notImplemented("clean"),
+says how to revoke the account's access on the service.
+
+Options:
+  --restore-remotes   Restore the remotes setup switched to HTTPS without
+                      asking`,
+		usage: "[--restore-remotes]",
+		run:   runClean,
 	},
 	{
 		name:    "shim install",

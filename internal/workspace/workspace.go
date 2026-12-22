@@ -64,6 +64,16 @@ func CheckNesting(dir string, existing []Workspace) error {
 	return nil
 }
 
+// Containing is the workspace that dir is in or is, if any.
+func Containing(dir string, all []Workspace) (Workspace, bool) {
+	for _, w := range all {
+		if dir == w.Dir || within(dir, w.Dir) {
+			return w, true
+		}
+	}
+	return Workspace{}, false
+}
+
 // within reports whether path is strictly inside dir.
 func within(path, dir string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")

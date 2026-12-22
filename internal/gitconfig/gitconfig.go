@@ -110,6 +110,33 @@ func splitNull(out string) []string {
 	return items[:len(items)-1] // output ends with a NUL
 }
 
+// RemoveValues removes the values of key that drop matches, keeping the
+// others in order. It writes nothing when no value matches.
+func (c Config) RemoveValues(key string, drop func(string) bool) error {
+	have, err := c.GetAll(key)
+	if err != nil {
+		return err
+	}
+	var keep []string
+	for _, v := range have {
+		if !drop(v) {
+			keep = append(keep, v)
+		}
+	}
+	if len(keep) == len(have) {
+		return nil
+	}
+	if err := c.UnsetAll(key); err != nil {
+		return err
+	}
+	for _, v := range keep {
+		if err := c.Add(key, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UnsetAll removes every value of key. A missing key is not an error.
 func (c Config) UnsetAll(key string) error {
 	_, err := c.git("--unset-all", key)

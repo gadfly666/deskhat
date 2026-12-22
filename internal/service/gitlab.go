@@ -28,6 +28,13 @@ func (gitlab) CLI() CLI {
 	return CLI{Name: "glab", OAuthEnv: "GLAB_IS_OAUTH2", MinOAuthVersion: "1.111.0"}
 }
 
+func (gitlab) RevokeURL(base account.Base, browserLogin bool) string {
+	if browserLogin {
+		return base.URL() + "/-/user_settings/applications"
+	}
+	return base.URL() + "/-/user_settings/personal_access_tokens"
+}
+
 func (g gitlab) HostEnv(base account.Base) (string, string) {
 	if base.Host == g.DefaultHost() {
 		return "", ""

@@ -48,6 +48,9 @@ type Adapter interface {
 	// than the default one, so a command run outside a repo can't send the
 	// token to the default host; empty for the default host.
 	HostEnv(base account.Base) (key, value string)
+	// RevokeURL is the page where the user revokes deskhat's access: the
+	// authorized applications for a browser login, else the access tokens.
+	RevokeURL(base account.Base, browserLogin bool) string
 }
 
 // CLI is a service's command-line tool.

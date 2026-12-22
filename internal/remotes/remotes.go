@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,75 @@ func Repos(dir string) ([]string, error) {
 		return nil
 	})
 	return repos, err
+}
+
+// Restored is one recorded remote URL that Restore dealt with.
+type Restored struct {
+	Repo, Remote, Key string
+	Original          string
+	// Current is the URL found instead of the one setup wrote, when the
+	// user changed the remote since; the remote is then left alone.
+	Current string
+}
+
+// Recorded returns the recorded original URLs in repo, without changing it.
+func Recorded(repo string) ([]Restored, error) {
+	out, err := git(repo, "config", "--local", "--null", "--get-regexp", `^remote\..*\.deskhatoriginal(url|pushurl)$`)
+	if err != nil {
+		if exitCode(err) == 1 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var recs []Restored
+	for _, item := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+		fullKey, value, _ := strings.Cut(item, "\n")
+		rest := strings.TrimPrefix(fullKey, "remote.")
+		dot := strings.LastIndex(rest, ".")
+		key := "url"
+		if strings.HasSuffix(rest[dot+1:], "pushurl") {
+			key = "pushurl"
+		}
+		recs = append(recs, Restored{Repo: repo, Remote: rest[:dot], Key: key, Original: value})
+	}
+	return recs, nil
+}
+
+// Restore puts back each recorded original URL in repo where the remote
+// still has the HTTPS URL setup gave it, and drops the records. A remote
+// changed since is left as it is, reported with its Current URL.
+// The switchers are those of the workspace's hosts.
+func Restore(repo string, switchers ...*Switcher) ([]Restored, error) {
+	recs, err := Recorded(repo)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range recs {
+		urlKey := "remote." + r.Remote + "." + r.Key
+		cur, err := git(repo, "config", "--local", "--null", "--get-all", urlKey)
+		if err != nil && exitCode(err) != 1 {
+			return recs[:i], err
+		}
+		values := strings.Split(strings.TrimSuffix(cur, "\x00"), "\x00")
+		want, ok := "", false
+		for _, s := range switchers {
+			if want, ok = s.httpsURL(r.Original); ok {
+				break
+			}
+		}
+		switch {
+		case ok && slices.Contains(values, want):
+			if _, err := git(repo, "config", "--local", "--replace-all", urlKey, r.Original, "^"+regexpQuote(want)+"$"); err != nil {
+				return recs[:i], err
+			}
+		default:
+			recs[i].Current = strings.Join(values, " ")
+		}
+		if _, err := git(repo, "config", "--local", "--unset-all", OriginalKey(r.Remote, r.Key)); err != nil && exitCode(err) != 5 {
+			return recs[:i+1], err
+		}
+	}
+	return recs, nil
 }
 
 // Switcher rewrites remotes for one workspace host.

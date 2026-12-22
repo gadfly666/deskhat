@@ -62,7 +62,7 @@ func TestSetupHelpListsItsOptions(t *testing.T) {
 
 func TestUnimplementedCommandsSaySo(t *testing.T) {
 	e := newEnv(t)
-	for _, c := range [][]string{{"list"}, {"clean"}, {"doctor"}} {
+	for _, c := range [][]string{{"list"}, {"doctor"}} {
 		r := e.deskhat(c...)
 		if r.Code != 1 || !strings.Contains(r.Stderr, "not implemented yet") {
 			t.Errorf("deskhat %s:\n%s", strings.Join(c, " "), r)

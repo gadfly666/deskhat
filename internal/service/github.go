@@ -31,6 +31,15 @@ func (github) TokenEnv(base account.Base) string {
 
 func (github) CLI() CLI { return CLI{Name: "gh"} }
 
+// RevokeURL: OAuth apps are under settings/applications; classic and
+// fine-grained tokens are both reached from settings/tokens.
+func (github) RevokeURL(base account.Base, browserLogin bool) string {
+	if browserLogin {
+		return base.URL() + "/settings/applications"
+	}
+	return base.URL() + "/settings/tokens"
+}
+
 func (g github) HostEnv(base account.Base) (string, string) {
 	if base.Host == g.DefaultHost() {
 		return "", ""
