@@ -180,6 +180,13 @@ func (s *fakeService) addToken(token string, u fakeUser) {
 	s.tokens[token] = u
 }
 
+// removeToken makes the host reject a token, as after a revoke.
+func (s *fakeService) removeToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tokens, token)
+}
+
 // requestLog returns "METHOD /path" for every request so far.
 func (s *fakeService) requestLog() []string {
 	s.mu.Lock()

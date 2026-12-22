@@ -135,6 +135,16 @@ type Switcher struct {
 // (directly or through an SSH host alias) to its HTTPS URL. It reads stored
 // URLs from the repo's own config, so git's URL rewriting doesn't hide them.
 func (s *Switcher) Switch(repo string) ([]Change, error) {
+	return s.scan(repo, true)
+}
+
+// Pending returns the changes Switch would make in repo, without making
+// them: the SSH remotes still pointing at the workspace host.
+func (s *Switcher) Pending(repo string) ([]Change, error) {
+	return s.scan(repo, false)
+}
+
+func (s *Switcher) scan(repo string, apply bool) ([]Change, error) {
 	out, err := git(repo, "config", "--local", "--null", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
 	if err != nil {
 		if exitCode(err) == 1 {
@@ -150,6 +160,10 @@ func (s *Switcher) Switch(repo string) ([]Change, error) {
 		remote, key := rest[:dot], rest[dot+1:]
 		to, ok := s.httpsURL(value)
 		if !ok {
+			continue
+		}
+		if !apply {
+			changes = append(changes, Change{Repo: repo, Remote: remote, Key: key, From: value, To: to})
 			continue
 		}
 		// Record the original before switching, and never overwrite an

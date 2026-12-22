@@ -53,7 +53,7 @@ Options:
 		usage:   "[--json]",
 		help: `Options:
   --json              Print machine-readable output`,
-		run: notImplemented("list"),
+		run: runList,
 	},
 	{
 		name:    "doctor",
@@ -64,7 +64,7 @@ and service CLI. Tokens never appear in the output.
 
 Options:
   --json              Print machine-readable output`,
-		run: notImplemented("doctor"),
+		run: runDoctor,
 	},
 	{
 		name:    "clean",
@@ -187,12 +187,5 @@ func writeCommandHelp(w io.Writer, c command) {
 	fmt.Fprintf(w, "Usage: %s\n\n%s.\n", usage, c.summary)
 	if c.help != "" {
 		fmt.Fprintf(w, "\n%s\n", c.help)
-	}
-}
-
-func notImplemented(name string) func([]string, io.Reader, io.Writer, io.Writer) int {
-	return func(_ []string, _ io.Reader, _, stderr io.Writer) int {
-		fmt.Fprintf(stderr, "deskhat %s: not implemented yet\n", name)
-		return 1
 	}
 }
