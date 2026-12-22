@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/gadfly666/deskhat/internal/service"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=<tag>".
@@ -77,7 +80,7 @@ says how to revoke the account's access on the service.`,
 		help: `Creates a shim for each service CLI it finds and adds the shim folder to the
 front of PATH in your shell profile. Set PROFILE=/dev/null to skip the
 profile edit.`,
-		run: notImplemented("shim install"),
+		run: runShimInstall,
 	},
 	{
 		name:     "credential",
@@ -90,6 +93,10 @@ profile edit.`,
 }
 
 func main() {
+	// Run through a shim, deskhat is named after the service CLI it stands in for.
+	if a, ok := service.ByCLI(filepath.Base(os.Args[0])); ok {
+		os.Exit(runShim(a, os.Args[1:], os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 

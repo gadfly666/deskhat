@@ -29,6 +29,15 @@ func (github) TokenEnv(base account.Base) string {
 	return "GH_ENTERPRISE_TOKEN"
 }
 
+func (github) CLI() CLI { return CLI{Name: "gh"} }
+
+func (g github) HostEnv(base account.Base) (string, string) {
+	if base.Host == g.DefaultHost() {
+		return "", ""
+	}
+	return "GH_HOST", base.Host
+}
+
 // DeviceFlow: no offline_access, so github.com tokens don't expire.
 func (g github) DeviceFlow(base account.Base) DeviceFlow {
 	f := DeviceFlow{

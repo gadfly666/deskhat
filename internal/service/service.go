@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gadfly666/deskhat/internal/account"
@@ -40,6 +42,23 @@ type Adapter interface {
 	TokenEnv(base account.Base) string
 	// DeviceFlow describes the service's OAuth device-flow login on a host.
 	DeviceFlow(base account.Base) DeviceFlow
+	// CLI describes the service's command-line tool, for its shim.
+	CLI() CLI
+	// HostEnv is the variable and value that point the CLI at a host other
+	// than the default one, so a command run outside a repo can't send the
+	// token to the default host; empty for the default host.
+	HostEnv(base account.Base) (key, value string)
+}
+
+// CLI is a service's command-line tool.
+type CLI struct {
+	Name string // the command, such as glab
+	// OAuthEnv is set to "true" for tokens from a browser login, so the CLI
+	// sends them as OAuth tokens; empty when the CLI needs no such flag.
+	OAuthEnv string
+	// MinOAuthVersion is the oldest CLI release that works with tokens from
+	// a browser login; empty for any.
+	MinOAuthVersion string
 }
 
 // DeviceFlow is how a service runs the OAuth device flow on one host.
@@ -64,6 +83,26 @@ var ErrTokenRejected = errors.New("the token was rejected")
 var adapters = map[string]Adapter{
 	"gitlab": gitlab{},
 	"github": github{},
+}
+
+// ByCLI returns the adapter whose command-line tool is named cli.
+func ByCLI(cli string) (Adapter, bool) {
+	for _, a := range adapters {
+		if a.CLI().Name == cli {
+			return a, true
+		}
+	}
+	return nil, false
+}
+
+// All returns every adapter, ordered by CLI name.
+func All() []Adapter {
+	out := make([]Adapter, 0, len(adapters))
+	for _, a := range adapters {
+		out = append(out, a)
+	}
+	slices.SortFunc(out, func(a, b Adapter) int { return strings.Compare(a.CLI().Name, b.CLI().Name) })
+	return out
 }
 
 // Lookup returns the adapter for a service name.

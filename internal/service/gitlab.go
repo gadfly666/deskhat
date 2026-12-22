@@ -22,6 +22,19 @@ func (gitlab) CredentialUsername() string { return "oauth2" }
 
 func (gitlab) TokenEnv(account.Base) string { return "GITLAB_TOKEN" }
 
+// CLI: glab sends GITLAB_TOKEN as a personal access token unless
+// GLAB_IS_OAUTH2 is set, which glab honours from 1.111.
+func (gitlab) CLI() CLI {
+	return CLI{Name: "glab", OAuthEnv: "GLAB_IS_OAUTH2", MinOAuthVersion: "1.111.0"}
+}
+
+func (g gitlab) HostEnv(base account.Base) (string, string) {
+	if base.Host == g.DefaultHost() {
+		return "", ""
+	}
+	return "GITLAB_HOST", base.URL()
+}
+
 func (g gitlab) DeviceFlow(base account.Base) DeviceFlow {
 	f := DeviceFlow{
 		CodeURL:         base.URL() + "/oauth/authorize_device",
