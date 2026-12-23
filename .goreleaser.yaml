@@ -1,0 +1,36 @@
+# GoReleaser builds the Linux release binaries and their checksums.
+# macOS installs build from source through the Homebrew formula instead.
+version: 2
+
+project_name: deskhat
+
+builds:
+  - id: deskhat
+    main: .
+    binary: deskhat
+    env:
+      - CGO_ENABLED=0 # static binaries
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }}
+
+archives:
+  # Bare binaries, named deskhat_<version>_linux_<arch>, as install.sh expects.
+  - id: binaries
+    formats: [binary]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+  algorithm: sha256
+
+changelog:
+  use: git
+  sort: asc
+
+release:
+  github:
+    owner: gadfly666
+    name: deskhat
