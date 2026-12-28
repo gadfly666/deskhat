@@ -21,7 +21,7 @@ deskhat shim install
 **Linux** (amd64 or arm64; tested on Fedora):
 
 ```sh
-curl -o- https://raw.githubusercontent.com/gadfly666/deskhat/v0.0.0/install.sh | bash
+curl -o- https://raw.githubusercontent.com/gadfly666/deskhat/v0.1.0/install.sh | bash
 ```
 
 On Linux, the script:
