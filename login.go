@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gadfly666/deskhat/internal/account"
+	"github.com/gadfly666/deskhat/internal/gitconfig"
 	"github.com/gadfly666/deskhat/internal/oauth"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
@@ -75,15 +76,13 @@ func whoAmI(adapter service.Adapter, base account.Base, token string) (service.U
 // browser when there is one, and polls until the login is approved.
 func deviceLogin(o setupOptions, adapter service.Adapter, base account.Base, stderr io.Writer) (tokenstore.Secret, error) {
 	flow := adapter.DeviceFlow(base)
-	clientID := o.clientID
-	if clientID == "" {
-		clientID = flow.BuiltinClientID
+	clientID, err := chooseClientID(o.clientID, base)
+	if err != nil {
+		return tokenstore.Secret{}, err
 	}
 	if clientID == "" {
-		if base.Host == adapter.DefaultHost() {
-			return tokenstore.Secret{}, fmt.Errorf("deskhat's own OAuth app for %s is not registered yet; log in with --token-stdin, or pass --client-id <id>", base.Host)
-		}
-		return tokenstore.Secret{}, fmt.Errorf("browser login on %s needs --client-id <id> of an OAuth app registered there (non-confidential, device grant); or log in with --token-stdin", base.Host)
+		return tokenstore.Secret{}, fmt.Errorf("browser login on %s uses your own OAuth app: %s. "+
+			"Then run deskhat setup again with --client-id <its client ID>, or log in with a token using --token-stdin", base.Host, flow.RegisterApp)
 	}
 
 	ctx := context.Background()
@@ -129,7 +128,29 @@ func deviceLogin(o setupOptions, adapter service.Adapter, base account.Base, std
 	if tok.ExpiresIn > 0 {
 		sec.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
 	}
+	if err := gitconfig.Global().Set(clientIDKey(base), clientID); err != nil {
+		fmt.Fprintf(stderr, "warning: could not remember the client ID for %s: %v\n", base.Host, err)
+	}
 	return sec, nil
+}
+
+// clientIDKey is the global git config key that remembers the client ID of
+// the user's OAuth app on a host.
+func clientIDKey(base account.Base) string {
+	return "deskhat." + base.URL() + ".clientId"
+}
+
+// chooseClientID is the --client-id value, else the one remembered for the
+// host, else "".
+func chooseClientID(flag string, base account.Base) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	id, _, err := gitconfig.Global().Get(clientIDKey(base))
+	if err != nil {
+		return "", fmt.Errorf("reading the client ID for %s from the global git config: %w", base.Host, err)
+	}
+	return strings.TrimSpace(id), nil
 }
 
 // openBrowser opens url when a browser can be seen: never over SSH, and on

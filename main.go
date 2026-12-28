@@ -41,7 +41,8 @@ Options:
   -H host-or-url      A self-hosted host, or a full base URL with scheme and port
   --token-stdin       Read a personal access token from standard input
                       instead of logging in through the browser
-  --client-id id      OAuth client ID for browser login on a self-hosted host
+  --client-id id      Client ID of your own OAuth app on the host, for browser
+                      login; remembered for the host after the first login
   --store os|file     Keep the token in the OS secret store (default) or in a
                       file readable only by you
   -b browser          On macOS, the browser to open for the login`,

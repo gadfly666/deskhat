@@ -69,9 +69,9 @@ type DeviceFlow struct {
 	CodeURL  string // device authorization endpoint
 	TokenURL string // token endpoint
 	Scope    string
-	// BuiltinClientID is deskhat's own OAuth app on the service's default
-	// host; empty on other hosts, or until the app is registered.
-	BuiltinClientID string
+	// RegisterApp tells the user how to register their own OAuth app on
+	// the host, whose client ID deskhat then logs in with.
+	RegisterApp string
 	// OpenCompleteURI opens verification_uri_complete, which has the code
 	// filled in, instead of verification_uri.
 	OpenCompleteURI bool

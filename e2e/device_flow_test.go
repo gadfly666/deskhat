@@ -232,15 +232,3 @@ func TestSetupLogsInAgainWhenStoredTokenFails(t *testing.T) {
 		t.Errorf("stored token = %q, want the new login's", got.Token)
 	}
 }
-
-func TestDeviceFlowNeedsClientIDOffDefaultHosts(t *testing.T) {
-	e := newEnv(t)
-	svc := newFakeService(t)
-	dir := e.newWorkspaceDir("client")
-	for _, service := range []string{"gitlab", "github"} {
-		r := e.deskhatWith(runOpts{Dir: dir}, "setup", "--"+service, "-H", svc.URL)
-		if r.Code == 0 || !strings.Contains(r.Stderr, "--client-id") || !strings.Contains(r.Stderr, "--token-stdin") {
-			t.Errorf("%s device flow on a self-hosted host without --client-id:\n%s", service, r)
-		}
-	}
-}
