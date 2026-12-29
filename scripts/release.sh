@@ -7,8 +7,10 @@
 #   1. Run the tests.
 #   2. Pin install.sh and the README's install line to the new tag, commit,
 #      tag, and push.
-#   3. Build and publish the Linux binaries and checksums with GoReleaser.
-#   4. Point the Homebrew tap's formula at the tag's source tarball.
+#   3. Build and publish the Linux and macOS binaries and checksums with
+#      GoReleaser.
+#   4. Write the Homebrew tap's cask for the macOS binaries, with their
+#      checksums from the published checksums file.
 #
 # The GitHub token comes from `gh auth token`. Run in the owner's workspace,
 # that goes through deskhat's gh shim, so it is the workspace account's token.
@@ -29,7 +31,8 @@ tag=$1
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version must look like vMAJOR.MINOR.PATCH, such as v0.1.0, not '$tag'"
 
 repo_url=https://github.com/gadfly666/deskhat
-tarball="$repo_url/archive/refs/tags/$tag.tar.gz"
+version=${tag#v}
+checksums_url="$repo_url/releases/download/$tag/deskhat_${version}_checksums.txt"
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -81,7 +84,7 @@ fi
 step git tag -a "$tag" -m "deskhat $tag"
 step git push origin main "$tag"
 
-# 3. Linux binaries and checksums. The token never appears on a command line.
+# 3. Binaries and checksums. The token never appears on a command line.
 note "GITHUB_TOKEN=\$(gh auth token) goreleaser release --clean"
 if [ "$dry_run" = 0 ]; then
   GITHUB_TOKEN=$(gh auth token) || die "gh auth token failed; run this in the owner's workspace"
@@ -91,21 +94,36 @@ if [ "$dry_run" = 0 ]; then
   unset GITHUB_TOKEN
 fi
 
-# 4. Homebrew tap.
-note "sha256 of $tarball"
-sha=0000000000000000000000000000000000000000000000000000000000000000
+# 4. Homebrew tap: the cask installs the prebuilt macOS binaries.
+note "read the macOS binaries' sha256 from $checksums_url"
+arm_sha=0000000000000000000000000000000000000000000000000000000000000000
+intel_sha=$arm_sha
 if [ "$dry_run" = 0 ]; then
-  sha=$(curl -fsSL "$tarball" | sha256)
+  sums=$(curl -fsSL "$checksums_url") || die "could not download $checksums_url"
+  sum_of() {
+    local s
+    s=$(printf '%s\n' "$sums" | awk -v f="deskhat_${version}_$1" '$2 == f {print $1}')
+    [[ $s =~ ^[0-9a-f]{64}$ ]] || die "no sha256 for deskhat_${version}_$1 in $checksums_url"
+    printf '%s' "$s"
+  }
+  arm_sha=$(sum_of darwin_arm64)
+  intel_sha=$(sum_of darwin_amd64)
 fi
-formula="$tap_dir/Formula/deskhat.rb"
+cask="$tap_dir/Casks/deskhat.rb"
 step git -C "$tap_dir" pull -q --ff-only
-note "write $formula from packaging/homebrew/deskhat.rb with url $tarball and its sha256"
+note "write $cask from packaging/homebrew/deskhat.rb with version $version and the macOS sha256s"
 if [ "$dry_run" = 0 ]; then
-  mkdir -p "$(dirname "$formula")"
-  sed -E -e 's#archive/refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz#archive/refs/tags/'"$tag"'.tar.gz#' \
-    -e 's#^(  sha256 ")[0-9a-f]{64}(")#\1'"$sha"'\2#' packaging/homebrew/deskhat.rb >"$formula"
+  mkdir -p "$(dirname "$cask")"
+  sed -E -e 's#^(  version ")[^"]*(")#\1'"$version"'\2#' \
+    -e 's#(arm: +")[0-9a-f]{64}(")#\1'"$arm_sha"'\2#' \
+    -e 's#(intel: ")[0-9a-f]{64}(")#\1'"$intel_sha"'\2#' packaging/homebrew/deskhat.rb >"$cask"
 fi
-step git -C "$tap_dir" add Formula/deskhat.rb
+step git -C "$tap_dir" add Casks/deskhat.rb
+# The formula built from source and needed an up-to-date Xcode; the cask
+# replaces it.
+if [ "$dry_run" = 1 ] || [ -e "$tap_dir/Formula/deskhat.rb" ]; then
+  step git -C "$tap_dir" rm -q Formula/deskhat.rb
+fi
 step git -C "$tap_dir" commit -q -m "chore(deskhat): update to $tag"
 step git -C "$tap_dir" push -q
 

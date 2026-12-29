@@ -1,8 +1,6 @@
 package e2e
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,8 +62,8 @@ func TestReleaseDryRunShowsEveryStepAndChangesNothing(t *testing.T) {
 		"git push",
 		"gh auth token",
 		"goreleaser release --clean",
-		"archive/refs/tags/v0.2.0.tar.gz",
-		"Formula/deskhat.rb",
+		"releases/download/v0.2.0/deskhat_0.2.0_checksums.txt",
+		"Casks/deskhat.rb",
 	} {
 		if !strings.Contains(r.Stdout, step) {
 			t.Errorf("dry run doesn't show %q:\n%s", step, r.Stdout)
@@ -111,12 +109,26 @@ func TestReleaseRefusesExistingTag(t *testing.T) {
 	}
 }
 
-func TestFormulaBuildsFromSourceWithCaveat(t *testing.T) {
-	f := readFile(t, filepath.Join(moduleRoot, "packaging", "homebrew", "deskhat.rb"))
-	for _, want := range []string{`depends_on "go" => :build`, "archive/refs/tags/", "deskhat shim install", "main.version", "license \"MIT\""} {
-		if !strings.Contains(f, want) {
-			t.Errorf("formula lacks %q", want)
+func TestCaskInstallsPrebuiltMacBinaries(t *testing.T) {
+	c := readFile(t, filepath.Join(moduleRoot, "packaging", "homebrew", "deskhat.rb"))
+	for _, want := range []string{
+		`cask "deskhat" do`,
+		`arch arm: "arm64", intel: "amd64"`,
+		`url "https://github.com/gadfly666/deskhat/releases/download/v#{version}/deskhat_#{version}_darwin_#{arch}"`,
+		`binary "deskhat_#{version}_darwin_#{arch}", target: "deskhat"`,
+		"com.apple.quarantine",
+		"deskhat shim install",
+	} {
+		if !strings.Contains(c, want) {
+			t.Errorf("cask lacks %q", want)
 		}
+	}
+	if strings.Contains(c, `depends_on "go"`) {
+		t.Errorf("the cask must not build from source")
+	}
+	g := readFile(t, filepath.Join(moduleRoot, ".goreleaser.yaml"))
+	if !strings.Contains(g, "goos: [linux, darwin]") {
+		t.Errorf(".goreleaser.yaml doesn't build macOS binaries")
 	}
 }
 
@@ -138,6 +150,8 @@ func TestReleaseRunsEveryStep(t *testing.T) {
 	tap := filepath.Join(base, "homebrew-tap")
 	e.git(base, "clone", "-q", tapOrigin, tap)
 	os.WriteFile(filepath.Join(tap, "README.md"), []byte("tap\n"), 0o644)
+	os.MkdirAll(filepath.Join(tap, "Formula"), 0o755)
+	os.WriteFile(filepath.Join(tap, "Formula", "deskhat.rb"), []byte("class Deskhat < Formula\nend\n"), 0o644)
 	e.git(tap, "add", "-A")
 	e.git(tap, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
 	e.git(tap, "push", "-q", "origin", "HEAD")
@@ -149,10 +163,15 @@ func TestReleaseRunsEveryStep(t *testing.T) {
 	for name, body := range map[string]string{
 		"go":         "echo \"go $*\" >> '" + log + "'\n",
 		"goreleaser": "echo \"goreleaser $* token=${GITHUB_TOKEN:+set}\" >> '" + log + "'\n",
-		"curl":       "echo \"curl $*\" >> '" + log + "'\nprintf 'tarball bytes'\n",
+		"curl":       "echo \"curl $*\" >> '" + log + "'\ncat '" + filepath.Join(stand, "checksums.txt") + "'\n",
 	} {
 		os.WriteFile(filepath.Join(stand, name), []byte("#!/bin/sh\n"+body), 0o755)
 	}
+	armSum, intelSum := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	os.WriteFile(filepath.Join(stand, "checksums.txt"), []byte(
+		strings.Repeat("c3", 32)+"  deskhat_0.2.0_linux_amd64\n"+
+			intelSum+"  deskhat_0.2.0_darwin_amd64\n"+
+			armSum+"  deskhat_0.2.0_darwin_arm64\n"), 0o644)
 	path := "PATH=" + stand + ":" + fakeBinDir + ":" + gitBinDir + ":/usr/bin:/bin"
 	env := []string{path, "TAP_DIR=" + tap, "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
 	r := e.runProgram(runOpts{Dir: repo, Env: env}, "/bin/bash", filepath.Join(repo, "scripts", "release.sh"), "v0.2.0")
@@ -176,21 +195,53 @@ func TestReleaseRunsEveryStep(t *testing.T) {
 		t.Errorf("main wasn't pushed")
 	}
 	stands := readFile(t, log)
-	for _, want := range []string{"go test ./...", "goreleaser release --clean token=set", "curl -fsSL https://github.com/gadfly666/deskhat/archive/refs/tags/v0.2.0.tar.gz"} {
+	for _, want := range []string{"go test ./...", "goreleaser release --clean token=set", "curl -fsSL https://github.com/gadfly666/deskhat/releases/download/v0.2.0/deskhat_0.2.0_checksums.txt"} {
 		if !strings.Contains(stands, want) {
 			t.Errorf("stand-ins didn't see %q:\n%s", want, stands)
 		}
 	}
 
-	sum := sha256.Sum256([]byte("tarball bytes"))
-	formula := e.git(tapOrigin, "show", "HEAD:Formula/deskhat.rb")
-	for _, want := range []string{"archive/refs/tags/v0.2.0.tar.gz", `sha256 "` + hex.EncodeToString(sum[:]) + `"`, "deskhat shim install"} {
-		if !strings.Contains(formula, want) {
-			t.Errorf("pushed formula lacks %q:\n%s", want, formula)
+	cask := e.git(tapOrigin, "show", "HEAD:Casks/deskhat.rb")
+	for _, want := range []string{`version "0.2.0"`, `arm:   "` + armSum + `"`, `intel: "` + intelSum + `"`, "deskhat shim install"} {
+		if !strings.Contains(cask, want) {
+			t.Errorf("pushed cask lacks %q:\n%s", want, cask)
 		}
+	}
+	if files := e.git(tapOrigin, "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(files, "Formula/deskhat.rb") {
+		t.Errorf("the old formula is still in the tap:\n%s", files)
 	}
 	if strings.Contains(stands+r.Stdout+r.Stderr, token) {
 		t.Errorf("the token leaked into output or a command line")
 	}
 	e.assertNoSecretInArgv(token)
+}
+
+func TestReleaseFailsWithoutAMacChecksum(t *testing.T) {
+	e := newEnv(t)
+	repo := releaseRepo(t, e)
+	base := filepath.Dir(repo)
+	origin := filepath.Join(base, "origin.git")
+	e.git(base, "init", "-q", "--bare", origin)
+	e.git(repo, "remote", "add", "origin", origin)
+	tap := filepath.Join(base, "homebrew-tap")
+	e.git(base, "init", "-q", tap)
+
+	e.writeScenario(scenario{"gh": {{ArgsPrefix: []string{"auth", "token"}, Stdout: "gho_x\n"}}})
+	stand := t.TempDir()
+	for name, body := range map[string]string{
+		"go":         "true\n",
+		"goreleaser": "true\n",
+		"curl":       "echo '" + strings.Repeat("c3", 32) + "  deskhat_0.2.0_linux_amd64'\n",
+	} {
+		os.WriteFile(filepath.Join(stand, name), []byte("#!/bin/sh\n"+body), 0o755)
+	}
+	env := []string{"PATH=" + stand + ":" + fakeBinDir + ":" + gitBinDir + ":/usr/bin:/bin", "TAP_DIR=" + tap,
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	r := e.runProgram(runOpts{Dir: repo, Env: env}, "/bin/bash", filepath.Join(repo, "scripts", "release.sh"), "v0.2.0")
+	if r.Code == 0 || !strings.Contains(r.Stderr, "darwin_arm64") {
+		t.Errorf("a release without macOS checksums should fail and name the missing binary:\n%s", r)
+	}
+	if _, err := os.Stat(filepath.Join(tap, "Casks", "deskhat.rb")); err == nil {
+		t.Errorf("a cask was written without checksums")
+	}
 }

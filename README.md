@@ -18,6 +18,8 @@ brew install gadfly666/tap/deskhat
 deskhat shim install
 ```
 
+This installs the prebuilt binary for Apple Silicon or Intel from the GitHub release, so Xcode isn't needed.
+
 **Linux** (amd64 or arm64; tested on Fedora):
 
 ```sh
