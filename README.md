@@ -23,7 +23,7 @@ This installs the prebuilt binary for Apple Silicon or Intel from the GitHub rel
 **Linux** (amd64 or arm64; tested on Fedora):
 
 ```sh
-curl -o- https://raw.githubusercontent.com/gadfly666/deskhat/v0.1.0/install.sh | bash
+curl -o- https://raw.githubusercontent.com/gadfly666/deskhat/v0.1.1/install.sh | bash
 ```
 
 On Linux, the script:
