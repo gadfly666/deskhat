@@ -1,8 +1,27 @@
-<img src="assets/logo.svg" alt="deskhat logo: a pineapple character wearing a blue hat" width="160">
+<p align="center">
+  <img src="assets/logo.svg" alt="deskhat logo: a pineapple character wearing a blue hat" width="160">
+</p>
 
-# deskhat
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+    <img src="assets/wordmark-light.svg" alt="deskhat" width="220">
+  </picture>
+</p>
 
-*A different hat at each desk.*
+<p align="center">
+  <em>A different hat at each desk.</em>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#how-it-works">How it works</a>
+</p>
+
+---
 
 deskhat gives each workspace folder its own account on a git hosting service, such as GitLab or GitHub. Once a folder is set up, every repo under it uses that account, for git over HTTPS and for the service's CLI (`glab` or `gh`). That holds whoever runs them: you in a shell, a coding agent, an IDE or a script.
 
