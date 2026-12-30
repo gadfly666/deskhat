@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="deskhat logo: a pineapple character wearing a blue hat" width="160">
+
 # deskhat
 
 *A different hat at each desk.*
@@ -8,6 +10,22 @@ deskhat gives each workspace folder its own account on a git hosting service, su
 - **No switching accounts.** The account comes from the folder you're in, not from a global setting.
 - **Tokens in the OS secret store.** They're kept in the macOS Keychain or the Linux Secret Service, in deskhat's own entries, and given to git or the CLI only for the command that needs them. GitLab browser-login tokens are renewed for you.
 - **Wrong-account actions fail clearly.** Outside any workspace, deskhat answers for no host, so the command fails instead of quietly using the wrong account.
+
+## Features
+
+| Area | What's supported |
+| --- | --- |
+| **Services** | GitLab (gitlab.com and self-hosted) and GitHub (github.com and GitHub Enterprise). |
+| **Workspaces** | One account per service in each folder, applied to every repo under it. Several workspaces can share an account. Workspaces don't nest. |
+| **Git** | Credentials over HTTPS, SSH URLs rewritten to HTTPS, and the account's name and email on commits. |
+| **CLIs** | `glab` and `gh` act as the workspace's account, through shims. |
+| **Login** | Browser login with your own OAuth app, which also works over SSH and on headless machines, or a personal access token. |
+| **Token storage** | macOS Keychain or Linux Secret Service, or a file only you can read (`--store file`, and the fallback on Linux without a Secret Service). |
+| **Token renewal** | GitLab browser-login tokens are renewed before they expire, once even when several commands run in parallel. |
+| **Checks** | `deskhat doctor` checks the commit identity, remotes, token, login, CLI version and shims, and says how to fix what's wrong. |
+| **Scripting** | `list` and `doctor` have a documented `--json` output. |
+| **Undo** | `deskhat clean` removes a workspace, and can restore the original remotes. |
+| **Systems** | macOS (Apple Silicon and Intel) and Linux (amd64 and arm64). |
 
 ## Install
 

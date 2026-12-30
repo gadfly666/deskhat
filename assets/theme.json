@@ -1,0 +1,25 @@
+{
+  "name": "Hatband",
+  "light": {
+    "background": "#E9ECF1",
+    "surface": "#FFFFFF",
+    "text": "#1B1E25",
+    "textMuted": "#5A6070",
+    "border": "#DDE0E7",
+    "accent": "#2F5FDE",
+    "onAccent": "#FFFFFF",
+    "danger": "#B3261E",
+    "workspaceBands": ["#2F5FDE", "#E0A11B", "#12857A", "#B83A7C"]
+  },
+  "dark": {
+    "background": "#111318",
+    "surface": "#1B1E25",
+    "text": "#F3F4F7",
+    "textMuted": "#A9AFBD",
+    "border": "#343945",
+    "accent": "#8FB0FF",
+    "onAccent": "#111318",
+    "danger": "#FFB4A9",
+    "workspaceBands": ["#8FB0FF", "#F2C14E", "#4FC7B8", "#F08CBF"]
+  }
+}
