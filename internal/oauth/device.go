@@ -19,6 +19,9 @@ import (
 var (
 	ErrExpired = errors.New("the login code expired")
 	ErrDenied  = errors.New("the login was denied")
+	// ErrNoCode means the host refused to start a login, most often because
+	// it doesn't know the client ID.
+	ErrNoCode = errors.New("the host did not give a login code")
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -56,15 +59,14 @@ func RequestCode(ctx context.Context, codeURL, clientID, scope string) (DeviceCo
 		return dc, err
 	}
 	if status != http.StatusOK || dc.DeviceCode == "" || dc.UserCode == "" || dc.VerificationURI == "" {
-		return dc, fmt.Errorf("%s did not give a login code (HTTP %d); check the client ID", codeURL, status)
+		return dc, fmt.Errorf("%w: %s answered HTTP %d", ErrNoCode, codeURL, status)
 	}
 	return dc, nil
 }
 
 // Poll asks the token endpoint until the user approves, denies, or the code
-// expires, waiting the interval the host asks for. tick, when not nil, is
-// called before each wait with the time left.
-func Poll(ctx context.Context, tokenURL, clientID string, dc DeviceCode, tick func(left time.Duration)) (Token, error) {
+// expires, waiting the interval the host asks for.
+func Poll(ctx context.Context, tokenURL, clientID string, dc DeviceCode) (Token, error) {
 	interval := 5 * time.Second
 	if dc.Interval != nil {
 		interval = time.Duration(*dc.Interval) * time.Second
@@ -110,12 +112,8 @@ func Poll(ctx context.Context, tokenURL, clientID string, dc DeviceCode, tick fu
 			return Token{}, fmt.Errorf("login failed: %s", msg)
 		}
 
-		left := time.Until(deadline)
-		if left <= interval {
+		if time.Until(deadline) <= interval {
 			return Token{}, ErrExpired
-		}
-		if tick != nil {
-			tick(left)
 		}
 		select {
 		case <-ctx.Done():

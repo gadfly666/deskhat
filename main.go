@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gadfly666/deskhat/internal/service"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=<tag>".
@@ -20,79 +21,93 @@ var version = "dev"
 type command struct {
 	name     string
 	summary  string
-	usage    string // arguments after the name, for the Usage line
-	help     string
+	usage    string // arguments after the name, for the usage line
+	help     string // what it does, in a paragraph; may be empty
+	flags    [][2]string
+	examples []example
 	internal bool // left out of the command list in deskhat --help
 	run      func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 }
+
+type example struct{ about, command string }
+
+var jsonOption = [][2]string{{"--json", "Print machine-readable output"}}
 
 var commands = []command{
 	{
 		name:    "setup",
 		summary: "Assign an account to the current workspace folder",
-		usage:   "[--gitlab | --github] [-H host-or-url] [--token-stdin] [--client-id id] [--store os|file] [-b browser]",
-		help: `Run in a workspace folder. Logs in to the service (or reads a token from
-standard input) and makes every repo under the folder use that account for
-git over HTTPS and for the service's CLI.
-
-Options:
-  --gitlab            Use GitLab (default host gitlab.com)
-  --github            Use GitHub (default host github.com)
-  -H host-or-url      A self-hosted host, or a full base URL with scheme and port
-  --token-stdin       Read a personal access token from standard input
-                      instead of logging in through the browser
-  --client-id id      Client ID of your own OAuth app on the host, for browser
-                      login; remembered for the host after the first login
-  --store os|file     Keep the token in the OS secret store (default) or in a
-                      file readable only by you
-  -b browser          On macOS, the browser to open for the login`,
+		usage:   "(--gitlab | --github) [flags]",
+		help: "Run it in a workspace folder. It logs in to the service, or reads a token from standard input, " +
+			"and makes every repo under the folder use that account for git over HTTPS and for the service's CLI.",
+		flags: [][2]string{
+			{"--gitlab", "Use GitLab (default host gitlab.com)"},
+			{"--github", "Use GitHub (default host github.com)"},
+			{"-H <host-or-url>", "A self-hosted host, or a full base URL with scheme and port"},
+			{"--client-id <id>", "Client ID of your own OAuth app, for browser login. Required the first time on every host " +
+				"except gitlab.com and github.com, then remembered for that host"},
+			{"--token-stdin", "Read a personal access token from standard input instead of logging in through the browser"},
+			{"--store <os|file>", "Keep the token in the OS secret store (default) or in a file readable only by you"},
+			{"-b <browser>", "The browser to open for the login (macOS only)"},
+		},
+		examples: []example{
+			{"Log in to gitlab.com through the browser", "deskhat setup --gitlab"},
+			{"Log in to a self-hosted GitLab with your own OAuth app", "deskhat setup --gitlab -H gitlab.example.com --client-id <id>"},
+			{"Use a personal access token", "deskhat setup --github --token-stdin < token.txt"},
+		},
 		run: runSetup,
 	},
 	{
 		name:    "list",
 		summary: "Show every workspace with its service, host, account and token store",
 		usage:   "[--json]",
-		help: `Options:
-  --json              Print machine-readable output`,
+		flags:   jsonOption,
+		examples: []example{
+			{"Print the workspace folders only", "deskhat list --json | jq -r '.workspaces[].path'"},
+		},
 		run: runList,
 	},
 	{
 		name:    "doctor",
 		summary: "Check every workspace and exit non-zero if something is wrong",
 		usage:   "[--json]",
-		help: `Checks each workspace's token, commit identity, remotes, shims, token store
-and service CLI. Tokens never appear in the output.
-
-Options:
-  --json              Print machine-readable output`,
+		help: "Checks each workspace's token, commit identity, remotes, shims, token store and service CLI. " +
+			"Tokens never appear in the output.",
+		flags: jsonOption,
+		examples: []example{
+			{"Print only what is wrong", "deskhat doctor --json | jq '.checks[] | select(.status == \"fail\")'"},
+		},
 		run: runDoctor,
 	},
 	{
 		name:    "clean",
 		summary: "Remove the current workspace's configuration",
-		help: `Removes the workspace's configuration, and the account's stored token once no
-other workspace uses it. Offers to restore the remotes' original URLs, and
-says how to revoke the account's access on the service.
-
-Options:
-  --restore-remotes   Restore the remotes setup switched to HTTPS without
-                      asking`,
-		usage: "[--restore-remotes]",
-		run:   runClean,
+		usage:   "[--restore-remotes]",
+		help: "Removes the workspace's configuration, and the account's stored token once no other workspace uses it. " +
+			"Offers to restore the remotes' original URLs, and says how to revoke the account's access on the service.",
+		flags: [][2]string{
+			{"--restore-remotes", "Restore the remotes setup switched to HTTPS without asking"},
+		},
+		examples: []example{
+			{"Remove the workspace and put its SSH remotes back", "deskhat clean --restore-remotes"},
+		},
+		run: runClean,
 	},
 	{
 		name:    "shim install",
 		summary: "Put the gh and glab shims first on PATH",
-		help: `Creates a shim for each service CLI it finds and adds the shim folder to the
-front of PATH in your shell profile. Set PROFILE=/dev/null to skip the
-profile edit.`,
+		help: "Creates a shim for each service CLI it finds and adds the shim folder to the front of PATH in your shell profile. " +
+			"Set PROFILE=/dev/null to skip the profile edit.",
+		examples: []example{
+			{"Create the shims without editing your shell profile", "PROFILE=/dev/null deskhat shim install"},
+		},
 		run: runShimInstall,
 	},
 	{
 		name:     "credential",
 		summary:  "Git credential helper (called by git, not by hand)",
-		usage:    "<service>:<host>:<username> get|store|erase",
-		help:     `Speaks git's credential protocol for one account.`,
+		usage:    "<service>:<host>:<username> (get | store | erase)",
+		help:     "Speaks git's credential protocol for one account.",
 		internal: true,
 		run:      runCredential,
 	},
@@ -156,37 +171,73 @@ func findCommand(args []string) (command, []string, bool) {
 }
 
 func unknown(stderr io.Writer, args []string) int {
-	fmt.Fprintf(stderr, "deskhat: unknown command %q\nRun 'deskhat --help' for the list of commands.\n", strings.Join(args, " "))
+	ui.New(stderr).Fail(&ui.Problem{
+		Head: fmt.Sprintf("unknown command %q", strings.Join(args, " ")),
+		Body: "For the list of commands, run " + ui.Code("deskhat --help"),
+	})
 	return 2
 }
 
+// usageError reports a command called the wrong way, and returns its exit code.
+func usageError(stderr io.Writer, command, problem string) int {
+	ui.New(stderr).Fail(&ui.Problem{Head: problem, Body: "For the options, run " + ui.Code("deskhat "+command+" --help")})
+	return 2
+}
+
+func heading(p *ui.Printer, s string) { p.Text("\n" + ui.Bold(s)) }
+
 func writeUsage(w io.Writer) {
-	fmt.Fprint(w, `deskhat gives each workspace folder its own account on a git hosting
-service, so git and the service's CLI act as that account anywhere inside it.
-
-Usage: deskhat <command> [options]
-
-Commands:
-`)
+	p := ui.New(w)
+	p.Text("deskhat gives each workspace folder its own account on a git hosting service, " +
+		"so git and the service's CLI act as that account anywhere inside it.")
+	heading(p, "USAGE")
+	p.Text("  deskhat <command> [flags]")
+	heading(p, "COMMANDS")
+	var rows [][2]string
 	for _, c := range commands {
 		if !c.internal {
-			fmt.Fprintf(w, "  %-14s %s\n", c.name, c.summary)
+			rows = append(rows, [2]string{ui.Code(c.name), c.summary})
 		}
 	}
-	fmt.Fprint(w, `
-Options:
-  -h, --help     Show help (also: deskhat <command> --help)
-  --version      Print the version
-`)
+	p.Rows(rows)
+	heading(p, "FLAGS")
+	p.Rows([][2]string{{ui.Code("-h, --help"), "Show help"}, {ui.Code("--version"), "Print the version"}})
+	heading(p, "EXAMPLES")
+	writeExamples(p, []example{
+		{"Give the current folder a gitlab.com account", "deskhat setup --gitlab"},
+		{"Make gh and glab use each folder's account", "deskhat shim install"},
+	})
+	heading(p, "LEARN MORE")
+	p.Text("  Run " + ui.Code("deskhat <command> --help") + " for more about a command.")
 }
 
 func writeCommandHelp(w io.Writer, c command) {
-	usage := "deskhat " + c.name
-	if c.usage != "" {
-		usage += " " + c.usage
-	}
-	fmt.Fprintf(w, "Usage: %s\n\n%s.\n", usage, c.summary)
+	p := ui.New(w)
+	p.Text(c.summary + ".")
 	if c.help != "" {
-		fmt.Fprintf(w, "\n%s\n", c.help)
+		p.Text("\n" + c.help)
+	}
+	heading(p, "USAGE")
+	p.Text(strings.TrimRight("  deskhat "+c.name+" "+c.usage, " "))
+	if len(c.flags) > 0 {
+		heading(p, "FLAGS")
+		rows := make([][2]string, len(c.flags))
+		for i, f := range c.flags {
+			rows[i] = [2]string{ui.Code(f[0]), f[1]}
+		}
+		p.Rows(rows)
+	}
+	if len(c.examples) > 0 {
+		heading(p, "EXAMPLES")
+		writeExamples(p, c.examples)
+	}
+}
+
+func writeExamples(p *ui.Printer, all []example) {
+	for i, e := range all {
+		if i > 0 {
+			p.Text("")
+		}
+		p.Text("  " + ui.Muted("# "+e.about) + "\n  " + ui.Code(e.command))
 	}
 }

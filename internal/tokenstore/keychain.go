@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // Keychain keeps tokens in the macOS login keychain through the security
@@ -38,7 +40,7 @@ func (k Keychain) Get(account string) (Secret, error) {
 	}
 	var s Secret
 	if err := json.Unmarshal([]byte(value), &s); err != nil || s.Token == "" {
-		return Secret{}, fmt.Errorf("the macOS Keychain entry for %s is damaged; run deskhat setup again", account)
+		return Secret{}, damaged("the macOS Keychain entry for " + account)
 	}
 	return s, nil
 }
@@ -78,9 +80,13 @@ func (k Keychain) Delete(account string) error {
 func keychainError(err error, account string) error {
 	switch exitCodeOf(err) {
 	case 36:
-		return because(ErrLocked, "the macOS keychain is locked, which is usual over SSH. Unlock it with: security unlock-keychain ~/Library/Keychains/login.keychain-db (or log in at the screen)")
+		return fixable(ErrLocked, "the macOS keychain is locked",
+			"This is usual over SSH. Log in at the screen, or unlock it with:\n"+ui.Code("security unlock-keychain ~/Library/Keychains/login.keychain-db"),
+			"the macOS keychain is locked, which is usual over SSH. Unlock it with: security unlock-keychain ~/Library/Keychains/login.keychain-db (or log in at the screen)")
 	case 37:
-		return because(ErrUnavailable, "macOS has no default keychain. Set one with: security default-keychain -s ~/Library/Keychains/login.keychain-db")
+		return fixable(ErrUnavailable, "macOS has no default keychain",
+			"Set one with:\n"+ui.Code("security default-keychain -s ~/Library/Keychains/login.keychain-db"),
+			"macOS has no default keychain. Set one with: security default-keychain -s ~/Library/Keychains/login.keychain-db")
 	case 44:
 		return because(ErrNotFound, "no token stored for %s in the macOS Keychain", account)
 	}

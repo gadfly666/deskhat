@@ -42,6 +42,10 @@ type Adapter interface {
 	TokenEnv(base account.Base) string
 	// DeviceFlow describes the service's OAuth device-flow login on a host.
 	DeviceFlow(base account.Base) DeviceFlow
+	// BuiltinClientID is the public client ID that the service's CLI has
+	// built in for its default host, which deskhat logs in with too; empty
+	// for every other host, which needs the user's own OAuth app.
+	BuiltinClientID(base account.Base) string
 	// CLI describes the service's command-line tool, for its shim.
 	CLI() CLI
 	// HostEnv is the variable and value that point the CLI at a host other
@@ -69,9 +73,11 @@ type DeviceFlow struct {
 	CodeURL  string // device authorization endpoint
 	TokenURL string // token endpoint
 	Scope    string
-	// RegisterApp tells the user how to register their own OAuth app on
-	// the host, whose client ID deskhat then logs in with.
-	RegisterApp string
+	// RegisterApp is the steps to register the user's own OAuth app on the
+	// host, whose client ID deskhat then logs in with.
+	RegisterApp []string
+	// ClientIDName is what the host's pages call the client ID.
+	ClientIDName string
 	// OpenCompleteURI opens verification_uri_complete, which has the code
 	// filled in, instead of verification_uri.
 	OpenCompleteURI bool

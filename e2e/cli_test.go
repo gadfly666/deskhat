@@ -43,7 +43,7 @@ func TestPerCommandHelp(t *testing.T) {
 		name := strings.Join(c, " ")
 		for _, args := range [][]string{append(c, "--help"), append([]string{"help"}, c...)} {
 			r := e.deskhat(args...)
-			if r.Code != 0 || !strings.Contains(r.Stdout, "Usage: deskhat "+name) {
+			if r.Code != 0 || !strings.Contains(r.Stdout, "USAGE\n  deskhat "+name) {
 				t.Errorf("deskhat %s:\n%s", strings.Join(args, " "), r)
 			}
 		}

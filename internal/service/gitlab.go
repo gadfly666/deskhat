@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/gadfly666/deskhat/internal/account"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 type gitlab struct{}
@@ -38,6 +40,15 @@ func (g gitlab) HostEnv(base account.Base) (string, string) {
 	return "GITLAB_HOST", base.URL()
 }
 
+// BuiltinClientID is glab's own OAuth app, from gitlab-org/cli
+// internal/glinstance/host.go. It is public and has no secret.
+func (g gitlab) BuiltinClientID(base account.Base) string {
+	if base.Host == g.DefaultHost() {
+		return "41d48f9422ebd655dd9cf2947d6979681dfaddc6d0c56f7628f6ada59559af1e"
+	}
+	return ""
+}
+
 func (gitlab) DeviceFlow(base account.Base) DeviceFlow {
 	const scope = "api read_user write_repository"
 	return DeviceFlow{
@@ -45,9 +56,12 @@ func (gitlab) DeviceFlow(base account.Base) DeviceFlow {
 		TokenURL:        base.URL() + "/oauth/token",
 		Scope:           scope,
 		OpenCompleteURI: true,
-		RegisterApp: "add an application at " + base.URL() + "/-/user_settings/applications" +
-			" with Confidential unticked and the scopes " + scope +
-			"; the redirect URI is not used, so any URL will do (e.g. http://localhost)",
+		RegisterApp: []string{
+			"Add an application at:\n" + ui.Code(base.URL()+"/-/user_settings/applications"),
+			"Untick " + ui.Bold("Confidential") + ", and tick these scopes:\n" + ui.Bold(strings.ReplaceAll(scope, " ", ", ")),
+			"Use any redirect URI, such as http://localhost",
+		},
+		ClientIDName: "Application ID",
 	}
 }
 

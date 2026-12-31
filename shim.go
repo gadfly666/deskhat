@@ -20,6 +20,7 @@ import (
 	"github.com/gadfly666/deskhat/internal/account"
 	"github.com/gadfly666/deskhat/internal/gitconfig"
 	"github.com/gadfly666/deskhat/internal/service"
+	"github.com/gadfly666/deskhat/internal/ui"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
 
@@ -31,9 +32,10 @@ import (
 // runShim runs the real CLI for adapter with args. It returns only when it
 // can't run the CLI.
 func runShim(adapter service.Adapter, args []string, stderr io.Writer) int {
+	ui.DontAskTerminal() // the CLI, or a pager after it, may be using it
 	cli := adapter.CLI()
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "deskhat (%s shim): %v\n", cli.Name, err)
+		ui.New(stderr).Fail(ui.Under("deskhat could not run "+cli.Name, err))
 		return 1
 	}
 	dir, err := shimDir()
@@ -67,7 +69,7 @@ func shimEnv(adapter service.Adapter, real string, stderr io.Writer) ([]string, 
 	name := account.Name{Service: adapter.Name(), Host: base.Host, Username: user}
 	secret, err := loadSecret(name, adapter, base, stderr)
 	if err != nil {
-		return nil, fmt.Errorf("no token for %s: %w", name, err)
+		return nil, err
 	}
 
 	cli := adapter.CLI()
@@ -204,14 +206,17 @@ func findRealCLI(cli, shims string) (string, error) {
 func checkCLIVersion(cli service.CLI, real string, acct account.Name, stderr io.Writer) error {
 	v, err := cliVersion(real)
 	if err != nil {
-		fmt.Fprintf(stderr, "deskhat: warning: %v; running %s anyway\n", err, cli.Name)
+		ui.New(stderr).Warn("deskhat is running "+cli.Name+" without knowing its version", err.Error())
 		return nil
 	}
 	if compareVersions(v, cli.MinOAuthVersion) >= 0 {
 		return nil
 	}
-	return fmt.Errorf("%s %s at %s is too old for %s, which logged in through the browser: it needs %s %s or later. Upgrade with: %s",
-		cli.Name, v, real, acct, cli.Name, strings.TrimSuffix(cli.MinOAuthVersion, ".0"), upgradeCommand(cli.Name, real))
+	return &ui.Problem{
+		Head: fmt.Sprintf("%s %s is too old for %s", cli.Name, v, acct),
+		Body: fmt.Sprintf("Accounts that logged in through the browser need %s %s or later.\nUpgrade with:\n%s",
+			cli.Name, strings.TrimSuffix(cli.MinOAuthVersion, ".0"), ui.Code(upgradeCommand(cli.Name, real))),
+	}
 }
 
 func upgradeCommand(cli, real string) string {

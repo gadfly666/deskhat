@@ -75,32 +75,33 @@ Install `libsecret` (`sudo dnf install libsecret`) so tokens go to the Secret Se
 
 ## Quick start
 
-Browser login uses an OAuth app you register yourself on each host (see [Your own OAuth app](#your-own-oauth-app)). Pass its client ID once; deskhat remembers it for the host.
+gitlab.com and github.com work right away. A self-hosted host needs [an OAuth app of your own](#your-own-oauth-app) first.
 
 ```sh
 mkdir -p ~/work/client && cd ~/work/client
-deskhat setup --gitlab --client-id <id> # opens the browser to log in
+deskhat setup --gitlab                  # opens the browser to log in
 git clone git@gitlab.com:client/app.git # goes over HTTPS as that account
 cd app && glab mr list                  # glab acts as the same account
 ```
 
 More examples:
 
-- **Another workspace on the same host:** `deskhat setup --gitlab`, without `--client-id`.
-- **GitHub:** `deskhat setup --github --client-id <id>` in another folder.
-- **A self-hosted host:** `deskhat setup --gitlab -H gitlab.example.com --client-id <id>`, with an app registered on that host.
+- **GitHub:** `deskhat setup --github` in another folder.
+- **A self-hosted host:** `deskhat setup --gitlab -H gitlab.example.com --client-id <id>`, with an app registered on that host. The next workspace on that host needs no `--client-id`.
 - **A personal access token instead of a browser login:** `deskhat setup --gitlab --token-stdin < token.txt`.
 
 Repos already in the folder have their SSH remotes switched to HTTPS. The original URLs are recorded, so `deskhat clean` can restore them.
 
 ## Your own OAuth app
 
-deskhat ships no OAuth app of its own. Register one on each host you log in to through the browser; it needs no client secret, and only you authorize it.
+On gitlab.com and github.com, deskhat logs in with the public client IDs built into `glab` and `gh`, so there is nothing to register. The approval page names that CLI's app, and revoking the app logs out both deskhat and the CLI.
+
+Every other host needs an OAuth app you register there. It needs no client secret, and only you authorize it. You can also use your own app on gitlab.com or github.com, so that the approval page names it instead.
 
 - **GitHub** (github.com or GitHub Enterprise): open `https://<host>/settings/applications/new`. Any homepage and callback URL will do, since neither is used. After creating it, tick **Enable Device Flow** and copy the **Client ID**.
 - **GitLab** (gitlab.com or self-hosted): open `https://<host>/-/user_settings/applications`. Untick **Confidential**, tick the scopes `api`, `read_user` and `write_repository`, and give any redirect URI (for example `http://localhost`), since it isn't used. Copy the **Application ID**.
 
-Run `deskhat setup --client-id <id>` once per host. deskhat keeps the ID in your global git config as `deskhat.<base URL>.clientId`, and each token remembers the app it came from, so renewal keeps working if you later switch apps. A personal access token with `--token-stdin` needs no app.
+Run `deskhat setup --client-id <id>` once per host. deskhat keeps the ID in your global git config as `deskhat.<base URL>.clientId`, and each token remembers the app it came from, so renewal keeps working if you later switch apps. Your own app is used over the built-in one; to go back to the built-in one, run `git config --global --unset deskhat.https://gitlab.com.clientId` (or `github.com`). A personal access token with `--token-stdin` needs no app.
 
 ## Commands
 

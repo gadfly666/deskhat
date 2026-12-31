@@ -1,7 +1,10 @@
 package e2e
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -60,14 +63,48 @@ func TestFailedLoginRemembersNoClientID(t *testing.T) {
 	}
 }
 
+// The default hosts log in with the client ID built into deskhat. A proxy
+// that refuses every connection stands in for them: it shows that setup went
+// ahead to the login, without reaching the real hosts.
+func TestDefaultHostsNeedNoClientID(t *testing.T) {
+	for service, host := range map[string]string{"gitlab": "gitlab.com", "github": "github.com"} {
+		t.Run(host, func(t *testing.T) {
+			var mu sync.Mutex
+			var connects []string
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				connects = append(connects, r.Method+" "+r.Host)
+				w.WriteHeader(http.StatusBadGateway)
+			}))
+			defer proxy.Close()
+
+			e := newEnv(t)
+			dir := e.newWorkspaceDir("client")
+			r := e.deskhatWith(runOpts{Dir: dir, Env: []string{"HTTPS_PROXY=" + proxy.URL}}, "setup", "--"+service)
+			if r.Code == 0 || strings.Contains(r.Stderr, "needs your own OAuth app") {
+				t.Errorf("setup should get as far as the login request:\n%s", r)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(connects) != 1 || connects[0] != "CONNECT "+host+":443" {
+				t.Errorf("setup connected to %q, want %s once", connects, host)
+			}
+			if id := e.rememberedClientID("https://" + host); id != "" {
+				t.Errorf("the built-in client ID was saved: %q", id)
+			}
+		})
+	}
+}
+
 func TestNoClientIDExplainsHowToRegisterAnApp(t *testing.T) {
 	e := newEnv(t)
 	svc := newFakeService(t)
 	cases := []struct{ service, host, page string }{
 		{"gitlab", svc.URL, svc.URL + "/-/user_settings/applications"},
 		{"github", svc.URL, svc.URL + "/settings/applications/new"},
-		{"gitlab", "gitlab.com", "https://gitlab.com/-/user_settings/applications"},
-		{"github", "github.com", "https://github.com/settings/applications/new"},
+		{"gitlab", "gitlab.example.com", "https://gitlab.example.com/-/user_settings/applications"},
+		{"github", "github.example.com", "https://github.example.com/settings/applications/new"},
 	}
 	for _, c := range cases {
 		dir := e.newWorkspaceDir(c.service + "-" + strings.NewReplacer(":", "-", "/", "-").Replace(c.host))

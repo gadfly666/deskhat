@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // SecretService keeps tokens in the Linux Secret Service through
@@ -47,7 +49,9 @@ func (s SecretService) Check() error {
 		return nil // no default collection to ask about; secret-tool will say more
 	}
 	if strings.TrimSpace(out) == "b true" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-		return because(ErrLocked, "the Secret Service keyring is locked and there is no display to ask for its password. Unlock it by logging in to the desktop session, or with: gnome-keyring-daemon --unlock")
+		return fixable(ErrLocked, "the Secret Service keyring is locked",
+			"There is no display to ask for its password. Log in to the desktop session, or unlock it with:\n"+ui.Code("gnome-keyring-daemon --unlock"),
+			"the Secret Service keyring is locked and there is no display to ask for its password. Unlock it by logging in to the desktop session, or with: gnome-keyring-daemon --unlock")
 	}
 	return nil
 }
@@ -78,7 +82,7 @@ func (s SecretService) Get(account string) (Secret, error) {
 	}
 	var sec Secret
 	if err := json.Unmarshal([]byte(out), &sec); err != nil || sec.Token == "" {
-		return Secret{}, fmt.Errorf("the Secret Service entry for %s is damaged; run deskhat setup again", account)
+		return Secret{}, damaged("the Secret Service entry for " + account)
 	}
 	return sec, nil
 }

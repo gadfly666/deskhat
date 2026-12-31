@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/gadfly666/deskhat/internal/account"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 type github struct{}
@@ -43,6 +44,15 @@ func (g github) HostEnv(base account.Base) (string, string) {
 	return "GH_HOST", base.Host
 }
 
+// BuiltinClientID is gh's own OAuth app, from cli/cli
+// internal/authflow/flow.go. It is public, and the device flow needs no secret.
+func (g github) BuiltinClientID(base account.Base) string {
+	if base.Host == g.DefaultHost() {
+		return "178c6fc778ccc68e1d6a"
+	}
+	return ""
+}
+
 // DeviceFlow: no offline_access, so github.com tokens don't expire.
 func (github) DeviceFlow(base account.Base) DeviceFlow {
 	return DeviceFlow{
@@ -50,8 +60,12 @@ func (github) DeviceFlow(base account.Base) DeviceFlow {
 		TokenURL: base.URL() + "/login/oauth/access_token",
 		Scope:    "repo read:org gist workflow",
 		CopyCode: true,
-		RegisterApp: "register an OAuth app at " + base.URL() + "/settings/applications/new" +
-			" (the homepage and callback URLs are not used, so any URL will do), then tick Enable Device Flow",
+		RegisterApp: []string{
+			"Register an OAuth app at:\n" + ui.Code(base.URL()+"/settings/applications/new"),
+			"Use any homepage and callback URLs, such as http://localhost",
+			"Tick " + ui.Bold("Enable Device Flow"),
+		},
+		ClientIDName: "Client ID",
 	}
 }
 

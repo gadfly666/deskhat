@@ -16,22 +16,22 @@ import (
 	"github.com/gadfly666/deskhat/internal/remotes"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
 
 func runClean(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs.SetOutput(io.Discard)
 	restore := fs.Bool("restore-remotes", false, "")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return usageError(stderr, "clean", err.Error())
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "deskhat clean: unexpected argument %q\n", fs.Arg(0))
-		return 2
+		return usageError(stderr, "clean", fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
 	}
 	if err := clean(*restore, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "deskhat clean: %v\n", err)
+		ui.New(stderr).Fail(err)
 		return 1
 	}
 	return 0
@@ -83,7 +83,8 @@ func clean(restore bool, stdout, stderr io.Writer) error {
 	}
 	w, ok := ws.Containing(cwd, all)
 	if !ok {
-		return fmt.Errorf("%s is not in a workspace; run deskhat clean inside the workspace to remove", cwd)
+		return &ui.Problem{Head: ui.Path(cwd) + " is not in a workspace",
+			Body: "Run " + ui.Code("deskhat clean") + " inside the workspace to remove. To see them all, run " + ui.Code("deskhat list") + "."}
 	}
 	accts, err := accountsOf(w.Config)
 	if err != nil {
@@ -95,10 +96,10 @@ func clean(restore bool, stdout, stderr io.Writer) error {
 	}
 	// Read before anything is removed: whether each token came from a
 	// browser login decides which page revokes it.
-	browserLogin := map[string]bool{}
+	clientID := map[string]string{} // "" for a personal access token
 	for _, a := range accts {
 		if sec, _, err := stores.Get(a.name.String()); err == nil {
-			browserLogin[a.name.String()] = sec.ClientID != ""
+			clientID[a.name.String()] = sec.ClientID
 		}
 	}
 
@@ -111,7 +112,8 @@ func clean(restore bool, stdout, stderr io.Writer) error {
 	if err := gitconfig.Global().UnsetAll(ws.IncludeKey(w.Dir)); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Removed the workspace %s.\n", w.Dir)
+	out := ui.New(stdout)
+	out.Done("removed the workspace "+ui.Path(w.Dir), "")
 
 	// Tokens go last, once the workspace no longer counts as a user.
 	rest, err := ws.List()
@@ -122,7 +124,10 @@ func clean(restore bool, stdout, stderr io.Writer) error {
 	for _, a := range accts {
 		acct := a.name.String()
 		if users := workspacesUsing(rest, a); len(users) > 0 {
-			fmt.Fprintf(stdout, "Kept the token of %s: still used by %s.\n", acct, strings.Join(users, ", "))
+			for i, u := range users {
+				users[i] = "- " + ui.Path(u)
+			}
+			out.Info("kept the token of "+acct, "Still used by:\n"+strings.Join(users, "\n"))
 			continue
 		}
 		where, err := deleteToken(stores, acct)
@@ -131,10 +136,19 @@ func clean(restore bool, stdout, stderr io.Writer) error {
 			continue
 		}
 		if where != "" {
-			fmt.Fprintf(stdout, "Deleted the token of %s from %s.\n", acct, tokenstore.Describe(where))
+			place := tokenstore.Describe(where)
+			if where == "file" {
+				place = "a file"
+			}
+			out.Done("deleted the token of "+acct, "It was in "+place+".")
 		}
-		fmt.Fprintf(stdout, "To revoke deskhat's access as %s on %s, open %s\n",
-			a.name.Username, a.base.Host, a.adapter.RevokeURL(a.base, browserLogin[acct]))
+		id := clientID[acct]
+		revoke := ui.Code(a.adapter.RevokeURL(a.base, id != ""))
+		if id != "" && id == a.adapter.BuiltinClientID(a.base) {
+			cli := a.adapter.CLI().Name
+			revoke += "\n" + fmt.Sprintf("deskhat logged in through %s's app, so revoking it also logs out %s.", cli, cli)
+		}
+		out.Info(fmt.Sprintf("to revoke deskhat's access as %s on %s, open:", a.name.Username, a.base.Host), revoke)
 	}
 	return errors.Join(failed...)
 }
@@ -221,11 +235,12 @@ func cleanRemotes(dir string, accts []workspaceAccount, restore bool, stdout, st
 	if err != nil {
 		return err
 	}
+	out, warn := ui.New(stdout), ui.New(stderr)
 	var recorded []remotes.Restored
 	for _, repo := range repos {
 		recs, err := remotes.Recorded(repo)
 		if err != nil {
-			fmt.Fprintf(stderr, "deskhat: warning: %s: %v\n", repo, err)
+			warn.Warn("could not read the remotes of "+ui.Path(repo), err.Error())
 			continue
 		}
 		recorded = append(recorded, recs...)
@@ -235,12 +250,14 @@ func cleanRemotes(dir string, accts []workspaceAccount, restore bool, stdout, st
 	}
 	if !restore {
 		var asked bool
-		restore, asked = askYesNo(fmt.Sprintf("Restore the original URLs of %d remote URL(s) that setup switched to HTTPS? [y/N] ", len(recorded)))
+		restore, asked = askYesNo(fmt.Sprintf("Setup switched %s to HTTPS. Restore the original? [y/N]", count(len(recorded), "remote URL")))
 		if !asked {
-			fmt.Fprintf(stdout, "%d remote URL(s) stay on the HTTPS URLs setup gave them (run clean with --restore-remotes to restore them). To restore them by hand:\n", len(recorded))
+			var cmds strings.Builder
 			for _, r := range recorded {
-				fmt.Fprintf(stdout, "  git -C %s config remote.%s.%s %s\n", shellQuote(r.Repo), r.Remote, r.Key, shellQuote(r.Original))
+				cmds.WriteString("\n" + ui.Code(fmt.Sprintf("git -C %s config remote.%s.%s %s", shellQuote(r.Repo), r.Remote, r.Key, shellQuote(r.Original))))
 			}
+			out.Info(count(len(recorded), "remote URL")+" left on HTTPS",
+				"Next time, "+ui.Code("deskhat clean --restore-remotes")+" restores the originals. To restore them by hand:"+cmds.String())
 			return nil
 		}
 		if !restore {
@@ -257,16 +274,33 @@ func cleanRemotes(dir string, accts []workspaceAccount, restore bool, stdout, st
 		for _, r := range done {
 			rel, _ := filepath.Rel(dir, r.Repo)
 			if r.Current != "" {
-				fmt.Fprintf(stderr, "deskhat: left %s remote %s (%s) as it is: it changed since setup to %s\n", rel, r.Remote, r.Key, r.Current)
+				warn.Warn(fmt.Sprintf("left the %s of %s in %s as it is", remoteKey(r.Key), r.Remote, ui.Path(rel)),
+					"It changed since setup, to "+ui.Path(r.Current))
 				continue
 			}
-			fmt.Fprintf(stdout, "Restored %s remote %s (%s) to %s\n", rel, r.Remote, r.Key, r.Original)
+			out.Done(fmt.Sprintf("restored the %s of %s in %s", remoteKey(r.Key), r.Remote, ui.Path(rel)), ui.Path(r.Original))
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "deskhat: warning: %s: %v\n", repo, err)
+			warn.Warn("could not restore the remotes of "+ui.Path(repo), err.Error())
 		}
 	}
 	return nil
+}
+
+// remoteKey names a remote's git config key.
+func remoteKey(key string) string {
+	if strings.EqualFold(key, "pushurl") {
+		return "push URL"
+	}
+	return "URL"
+}
+
+// count is a number with its noun, in the plural when needed.
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // askYesNo asks on the terminal; asked is false when there is none.
@@ -276,7 +310,7 @@ func askYesNo(question string) (yes, asked bool) {
 		return false, false
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, question)
+	ui.New(tty).Ask(question)
 	line, _ := bufio.NewReader(tty).ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y" || answer == "yes", true

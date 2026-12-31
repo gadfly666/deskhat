@@ -9,14 +9,16 @@ import (
 	"github.com/gadfly666/deskhat/internal/account"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // runCredential is git's credential helper for one account. Whenever it
 // can't produce a token it explains why on stderr and answers quit=1, so git
 // stops instead of trying other helpers or prompting.
 func runCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	ui.DontAskTerminal() // git, and maybe other helpers, share it
 	if len(args) != 2 {
-		fmt.Fprintln(stderr, "deskhat credential: usage: deskhat credential <service>:<host>:<username> get|store|erase")
+		usageError(stderr, "credential", "expected an account and get, store or erase")
 		fmt.Fprintln(stdout, "quit=1")
 		return 2
 	}
@@ -63,13 +65,15 @@ func loadSecret(name account.Name, adapter service.Adapter, base account.Base, s
 	}
 	s, err := freshSecret(stores, adapter, base, name.String(), stderr)
 	if errors.Is(err, tokenstore.ErrNotFound) {
-		return s, fmt.Errorf("%w; run deskhat setup in the workspace to log in again", err)
+		return s, &ui.Problem{Err: err, Head: err.Error(),
+			Body: "To log in again, run " + ui.Code("deskhat setup") + " in the workspace.",
+			Text: err.Error() + "; run deskhat setup in the workspace to log in again"}
 	}
 	return s, err
 }
 
 func quit(stdout, stderr io.Writer, acct string, err error) int {
-	fmt.Fprintf(stderr, "deskhat: no credential for %s: %v\n", acct, err)
+	ui.New(stderr).Fail(ui.Under("deskhat has no credential for "+acct, err))
 	fmt.Fprintln(stdout, "quit=1")
 	return 1
 }

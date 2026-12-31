@@ -17,6 +17,7 @@ import (
 	"github.com/gadfly666/deskhat/internal/remotes"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
 
@@ -41,15 +42,13 @@ func runSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.store, "store", "", "") // "" keeps the current place, else the OS store
 	fs.StringVar(&o.browser, "b", "", "")
 	if err := fs.Parse(args); err != nil {
-		fmt.Fprintf(stderr, "deskhat setup: %v\nRun 'deskhat setup --help' for the options.\n", err)
-		return 2
+		return usageError(stderr, "setup", err.Error())
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "deskhat setup: unexpected argument %q\n", fs.Arg(0))
-		return 2
+		return usageError(stderr, "setup", fmt.Sprintf("unexpected argument %q", fs.Arg(0)))
 	}
 	if err := setup(o, stdin, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "deskhat setup: %v\n", err)
+		ui.New(stderr).Fail(err)
 		return 1
 	}
 	return 0
@@ -59,13 +58,13 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	var svcName string
 	switch {
 	case o.gitlab && o.github:
-		return errors.New("choose one of --gitlab and --github")
+		return errors.New("choose only one of --gitlab and --github")
 	case o.gitlab:
 		svcName = "gitlab"
 	case o.github:
 		svcName = "github"
 	default:
-		return errors.New("choose a service with --gitlab or --github")
+		return &ui.Problem{Head: "no service chosen", Body: "Run one of these:\n" + ui.Code("deskhat setup --gitlab") + "\n" + ui.Code("deskhat setup --github")}
 	}
 	adapter, _ := service.Lookup(svcName)
 
@@ -132,27 +131,30 @@ func setup(o setupOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 
 	switchRemotes(workspace, base, stdout, stderr)
 
-	fmt.Fprintf(stdout, "Workspace %s now uses %s account %s on %s.\n", workspace, svcName, user.Username, base.Host)
-	fmt.Fprintf(stdout, "Token stored in %s.\n", where)
+	out := ui.New(stdout)
+	out.Done(fmt.Sprintf("%s now uses %s on %s", ui.Path(workspace), ui.Bold(user.Username), base.Host), "")
+	out.Done("token stored in "+where, "")
 	return nil
 }
 
 // switchRemotes moves the SSH remotes of the workspace's repos to HTTPS. A
 // repo it can't change gets a warning; setup still succeeds.
 func switchRemotes(workspace string, base account.Base, stdout, stderr io.Writer) {
+	out, warn := ui.New(stdout), ui.New(stderr)
 	repos, err := remotes.Repos(workspace)
 	if err != nil {
-		fmt.Fprintf(stderr, "deskhat: warning: looking for repos in %s: %v\n", workspace, err)
+		warn.Warn("could not look for repos in "+ui.Path(workspace), err.Error())
 		return
 	}
 	sw := &remotes.Switcher{Base: base}
 	for _, repo := range repos {
 		changes, err := sw.Switch(repo)
 		for _, c := range changes {
-			fmt.Fprintf(stdout, "%s: remote %s %s %s -> %s\n", c.Repo, c.Remote, c.Key, c.From, c.To)
+			out.Done(fmt.Sprintf("switched the %s of %s to HTTPS in %s", remoteKey(c.Key), c.Remote, ui.Path(c.Repo)),
+				"From "+ui.Path(c.From)+"\nTo   "+ui.Path(c.To))
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "deskhat: warning: switching the remotes of %s: %v\n", repo, err)
+			warn.Warn("could not switch the remotes of "+ui.Path(repo), err.Error())
 		}
 	}
 }
@@ -191,18 +193,19 @@ func writeWorkspaceConfig(cfg gitconfig.Config, self string, base account.Base, 
 func chooseEmail(base account.Base, user service.User, stderr io.Writer) string {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s keeps %s's email private; commits will use the noreply address %s.\n"+
-			"To use another address, run: git config --file <workspace>/.gitconfig user.email <address>\n",
-			base.Host, user.Username, user.FallbackEmail)
+		ui.New(stderr).Info(fmt.Sprintf("commits will use the noreply address %s", user.FallbackEmail),
+			fmt.Sprintf("%s keeps %s's email private. To use another address, run:\n", base.Host, user.Username)+
+				ui.Code("git config --file <workspace>/.gitconfig user.email <address>"))
 		return user.FallbackEmail
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "%s keeps %s's email private.\nCommit email [%s]: ", base.Host, user.Username, user.FallbackEmail)
+	ask := ui.New(tty)
+	ask.Info(fmt.Sprintf("%s keeps %s's email private", base.Host, user.Username), "")
+	ask.Ask("Commit email " + ui.Muted("["+user.FallbackEmail+"]"))
 	line, _ := bufio.NewReader(tty).ReadString('\n')
 	if email := strings.TrimSpace(line); email != "" {
 		return email
 	}
-	fmt.Fprintf(stderr, "Commits will use the noreply address %s.\n", user.FallbackEmail)
 	return user.FallbackEmail
 }
 
@@ -218,7 +221,8 @@ func workspaceFolder() (string, error) {
 		return "", err
 	}
 	if repo, ok := insideRepo(wd); ok {
-		return "", fmt.Errorf("%s is inside the git repo %s; run setup in the workspace folder that holds your repos", wd, repo)
+		return "", &ui.Problem{Head: "this folder is inside the git repo " + ui.Path(repo),
+			Body: "Run setup in the workspace folder that holds your repos."}
 	}
 	return wd, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/gadfly666/deskhat/internal/account"
 	"github.com/gadfly666/deskhat/internal/gitconfig"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
 
@@ -28,7 +29,8 @@ func storeTimeout(stderr io.Writer) time.Duration {
 	if n, err := strconv.Atoi(v); err == nil && n > 0 {
 		return time.Duration(n) * time.Second
 	}
-	fmt.Fprintf(stderr, "deskhat: ignoring deskhat.storeTimeout %q: want a duration such as 60s\n", v)
+	ui.New(stderr).Warn(fmt.Sprintf("deskhat ignores deskhat.storeTimeout %q", v),
+		"Set it to a duration such as 60s:\n"+ui.Code("git config --global deskhat.storeTimeout 60s"))
 	return tokenstore.DefaultTimeout
 }
 
@@ -75,8 +77,9 @@ func storeToken(stores tokenstore.Stores, want, account string, secret tokenstor
 			}
 			return tokenstore.Describe(stores.OS.Kind()), nil
 		case auto && runtime.GOOS == "linux" && errors.Is(err, tokenstore.ErrUnavailable):
-			fmt.Fprintf(stderr, "deskhat: %v.\nThe token goes in the file %s instead, readable only by you. To move it once the Secret Service works: deskhat setup --store os\n",
-				err, stores.File.Path(account))
+			head, _ := ui.Explain(err)
+			ui.New(stderr).Warn(head, "The token goes in a file instead, readable only by you:\n"+ui.Path(stores.File.Path(account))+
+				"\nTo move it once the Secret Service works, add "+ui.Code("--store os")+" to this setup command.")
 		default:
 			// A locked store never falls back to the file.
 			return "", fmt.Errorf("storing the token: %w", err)
@@ -88,8 +91,8 @@ func storeToken(stores tokenstore.Stores, want, account string, secret tokenstor
 	}
 	if stores.OS != nil && stores.OS.Check() == nil {
 		if err := stores.OS.Delete(account); err != nil {
-			fmt.Fprintf(stderr, "deskhat: could not remove the old entry from %s: %v\n", tokenstore.Describe(stores.OS.Kind()), err)
+			ui.New(stderr).Warn("could not remove the old token from "+tokenstore.Describe(stores.OS.Kind()), err.Error())
 		}
 	}
-	return "the file " + stores.File.Path(account), nil
+	return "the file " + ui.Path(stores.File.Path(account)), nil
 }

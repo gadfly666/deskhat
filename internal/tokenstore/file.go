@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // File keeps one JSON file per account in Dir. Dir is mode 700 and each
@@ -65,7 +67,7 @@ func (f File) Get(account string) (Secret, error) {
 	}
 	var s Secret
 	if err := json.Unmarshal(b, &s); err != nil || s.Token == "" {
-		return Secret{}, fmt.Errorf("token file %s is damaged; run deskhat setup again", path)
+		return Secret{}, damaged("token file " + path)
 	}
 	return s, nil
 }
@@ -145,11 +147,15 @@ func checkInfo(path string, fi fs.FileInfo, want fs.FileMode) error {
 		return fmt.Errorf("%s %s is not a regular file", kind, path)
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("%s %s is owned by another user; deskhat will not read it. Remove it and run deskhat setup again", kind, path)
+		return fixable(nil, fmt.Sprintf("the %s belongs to another user, so deskhat will not read it", kind),
+			ui.Path(path)+"\nRemove it, then run "+ui.Code("deskhat setup")+" again.",
+			fmt.Sprintf("%s %s is owned by another user; deskhat will not read it. Remove it and run deskhat setup again", kind, path))
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("%s %s can be accessed by other users (mode %o); deskhat will not use it. Fix it with: chmod %o %s",
-			kind, path, fi.Mode().Perm(), want, shellQuote(path))
+		return fixable(nil, fmt.Sprintf("the %s is open to other users (mode %o), so deskhat will not use it", kind, fi.Mode().Perm()),
+			"Make it yours alone with:\n"+ui.Code(fmt.Sprintf("chmod %o %s", want, shellQuote(path))),
+			fmt.Sprintf("%s %s can be accessed by other users (mode %o); deskhat will not use it. Fix it with: chmod %o %s",
+				kind, path, fi.Mode().Perm(), want, shellQuote(path)))
 	}
 	return nil
 }

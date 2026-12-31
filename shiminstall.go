@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gadfly666/deskhat/internal/service"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 const (
@@ -18,11 +19,10 @@ const (
 
 func runShimInstall(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
-		fmt.Fprintf(stderr, "deskhat shim install: unexpected argument %q\n", args[0])
-		return 2
+		return usageError(stderr, "shim install", fmt.Sprintf("unexpected argument %q", args[0]))
 	}
 	if err := shimInstall(stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "deskhat shim install: %v\n", err)
+		ui.New(stderr).Fail(err)
 		return 1
 	}
 	return 0
@@ -41,12 +41,14 @@ func shimInstall(stdout, stderr io.Writer) error {
 		return err
 	}
 
-	fmt.Fprintf(stdout, "Shims in %s:\n", dir)
+	out, warn := ui.New(stdout), ui.New(stderr)
+	installed := false
 	for _, a := range service.All() {
 		cli := a.CLI()
 		real, err := findRealCLI(cli.Name, dir)
 		if errors.Is(err, errNoCLI) {
-			fmt.Fprintf(stdout, "  %-5s not found on PATH, so no shim; run deskhat shim install again after installing it\n", cli.Name)
+			out.Info(cli.Name+" has no shim: it is not on PATH",
+				"After installing it, run "+ui.Code("deskhat shim install")+" again.")
 			continue
 		}
 		if err != nil {
@@ -55,22 +57,27 @@ func shimInstall(stdout, stderr io.Writer) error {
 		if err := linkShim(filepath.Join(dir, cli.Name), self); err != nil {
 			return err
 		}
-		line := fmt.Sprintf("  %-5s runs %s", cli.Name, real)
+		installed = true
+		version := ""
 		if cli.MinOAuthVersion != "" {
 			if v, err := cliVersion(real); err == nil {
-				line += fmt.Sprintf(" (%s %s)", cli.Name, v)
+				version = " " + v
 			} else {
-				fmt.Fprintf(stderr, "deskhat: warning: %v\n", err)
+				warn.Warn(err.Error(), "")
 			}
 		}
-		fmt.Fprintln(stdout, line)
+		out.Done(cli.Name+version+" now runs through deskhat", "The real one is "+ui.Path(real))
+	}
+	if installed {
+		out.Text("  The shims are in " + ui.Path(dir))
 	}
 
 	if err := editProfile(dir, stdout, stderr); err != nil {
 		return err
 	}
 	if !firstOnPath(dir) {
-		fmt.Fprintf(stderr, "deskhat: warning: the shim folder is not first on PATH in this shell, so gh and glab run without deskhat here. Open a new shell, or run:\n  export PATH=\"%s:$PATH\"\n", dir)
+		warn.Warn("the shims are not first on PATH in this shell, so gh and glab run without deskhat here",
+			"Open a new shell, or run:\n"+ui.Code(fmt.Sprintf(`export PATH="%s:$PATH"`, dir)))
 	}
 	return nil
 }
@@ -159,11 +166,15 @@ func editProfile(dir string, stdout, stderr io.Writer) error {
 	}
 	block := profileBlock(dir)
 	if skip {
-		fmt.Fprintln(stdout, "PROFILE=/dev/null: no shell profile changed.")
+		ui.New(stdout).Info("no shell profile changed, because PROFILE is /dev/null", "")
 		return nil
 	}
 	if path == "" {
-		fmt.Fprintf(stderr, "deskhat: no ~/.zshrc or ~/.bashrc found; add these lines to your shell profile:\n%s", block)
+		lines := strings.Split(strings.TrimSuffix(block, "\n"), "\n")
+		for i, l := range lines {
+			lines[i] = ui.Code(l)
+		}
+		ui.New(stderr).Warn("no ~/.zshrc or ~/.bashrc found", "Add these lines to your shell profile:\n"+strings.Join(lines, "\n"))
 		return nil
 	}
 
@@ -203,13 +214,13 @@ func editProfile(dir string, stdout, stderr io.Writer) error {
 		verb = "Added deskhat's PATH block to"
 	}
 	if next == text {
-		fmt.Fprintf(stdout, "%s already puts the shims first on PATH.\n", path)
+		ui.New(stdout).Done(ui.Path(path)+" already puts the shims first on PATH", "")
 		return nil
 	}
 	if err := writeFileAtomic(path, []byte(next), mode); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s %s. Open a new shell to use it.\n", verb, path)
+	ui.New(stdout).Done(verb+" "+ui.Path(path), "Open a new shell to use it.")
 	return nil
 }
 

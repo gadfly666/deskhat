@@ -5,9 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"text/tabwriter"
 
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 	ws "github.com/gadfly666/deskhat/internal/workspace"
 )
 
@@ -37,14 +37,13 @@ type listAccount struct {
 // jsonFlag parses a command's only option, --json.
 func jsonFlag(name string, args []string, stderr io.Writer) (asJSON bool, code int, ok bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs.SetOutput(io.Discard)
 	j := fs.Bool("json", false, "")
 	if err := fs.Parse(args); err != nil {
-		return false, 2, false
+		return false, usageError(stderr, name, err.Error()), false
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "deskhat %s: unexpected argument %q\n", name, fs.Arg(0))
-		return false, 2, false
+		return false, usageError(stderr, name, fmt.Sprintf("unexpected argument %q", fs.Arg(0))), false
 	}
 	return *j, 0, true
 }
@@ -63,7 +62,7 @@ func runList(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	}
 	out, err := listWorkspaces(stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "deskhat list: %v\n", err)
+		ui.New(stderr).Fail(err)
 		return 1
 	}
 	if asJSON {
@@ -71,18 +70,21 @@ func runList(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(out.Workspaces) == 0 {
-		fmt.Fprintln(stdout, "No workspaces. Run deskhat setup in a folder to make one.")
+		noWorkspaces(stdout)
 		return 0
 	}
-	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "WORKSPACE\tSERVICE\tHOST\tACCOUNT\tSTORE")
-	for _, w := range out.Workspaces {
+	var rows [][]string
+	for i, w := range out.Workspaces {
 		for _, a := range w.Accounts {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", w.Path, a.Service, a.Host, a.Username, a.Store)
+			rows = append(rows, []string{ui.Band(i, w.Path), a.Service, a.Host, a.Username, a.Store})
 		}
 	}
-	tw.Flush()
+	ui.New(stdout).Table([]string{"WORKSPACE", "SERVICE", "HOST", "ACCOUNT", "STORE"}, rows)
 	return 0
+}
+
+func noWorkspaces(stdout io.Writer) {
+	ui.New(stdout).Info("no workspaces yet", "To make one, run "+ui.Code("deskhat setup")+" in a folder that holds your repos.")
 }
 
 // listWorkspaces reads every workspace and where each account's token
@@ -100,7 +102,7 @@ func listWorkspaces(stderr io.Writer) (listOutput, error) {
 	for _, w := range all {
 		accts, err := accountsOf(w.Config)
 		if err != nil {
-			fmt.Fprintf(stderr, "deskhat: warning: %v\n", err)
+			ui.New(stderr).Warn("skipped the workspace "+ui.Path(w.Dir), err.Error())
 			continue
 		}
 		lw := listWorkspace{Path: w.Dir, Accounts: []listAccount{}}

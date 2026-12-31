@@ -14,6 +14,7 @@ import (
 	"github.com/gadfly666/deskhat/internal/oauth"
 	"github.com/gadfly666/deskhat/internal/service"
 	"github.com/gadfly666/deskhat/internal/tokenstore"
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 const (
@@ -63,7 +64,11 @@ func freshSecret(stores tokenstore.Stores, adapter service.Adapter, base account
 		if again, _, err := stores.Get(acct); err == nil && again.RefreshToken != sec.RefreshToken && !needsRenewal(again) {
 			return again, nil
 		}
-		return tokenstore.Secret{}, fmt.Errorf("the login of %s expired or was revoked; run deskhat setup in the workspace to log in again", acct)
+		return tokenstore.Secret{}, &ui.Problem{
+			Head: "the login of " + acct + " expired or was revoked",
+			Body: "To log in again, run " + ui.Code("deskhat setup") + " in the workspace.",
+			Text: "the login of " + acct + " expired or was revoked; run deskhat setup in the workspace to log in again",
+		}
 	}
 	if err != nil {
 		return useOrFail(sec, fmt.Errorf("could not renew the token of %s: %w", acct, err), stderr)
@@ -78,7 +83,9 @@ func freshSecret(stores tokenstore.Stores, adapter service.Adapter, base account
 	}
 	if err := stores.Put(where, acct, renewed); err != nil {
 		// The old refresh token is spent; the new token still works now.
-		fmt.Fprintf(stderr, "deskhat: warning: the renewed token of %s could not be saved (%v); the next renewal will need deskhat setup\n", acct, err)
+		head, body := ui.Explain(err)
+		ui.New(stderr).Warn("deskhat could not save the renewed token of "+acct,
+			ui.Lines(head, body, "It works for now. When it expires, run "+ui.Code("deskhat setup")+" in the workspace."))
 	}
 	return renewed, nil
 }
@@ -86,7 +93,8 @@ func freshSecret(stores tokenstore.Stores, adapter service.Adapter, base account
 // useOrFail falls back to the current token while it is still valid.
 func useOrFail(sec tokenstore.Secret, err error, stderr io.Writer) (tokenstore.Secret, error) {
 	if left := time.Until(sec.ExpiresAt); left > 0 {
-		fmt.Fprintf(stderr, "deskhat: warning: %v; using the current token, which expires in %s\n", err, left.Round(time.Second))
+		head, body := ui.Explain(err)
+		ui.New(stderr).Warn("deskhat "+head, ui.Lines(body, "Using the current token, which expires in "+left.Round(time.Second).String()+"."))
 		return sec, nil
 	}
 	return tokenstore.Secret{}, err

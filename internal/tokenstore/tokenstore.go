@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // Secret is the value stored for one account.
@@ -49,6 +51,18 @@ type reasonError struct {
 
 func (e *reasonError) Error() string { return e.msg }
 func (e *reasonError) Unwrap() error { return e.err }
+
+// fixable is because with the way to fix it on lines of its own. text is the
+// whole message in one line.
+func fixable(err error, head, body, text string) error {
+	return &ui.Problem{Err: err, Head: head, Body: body, Text: text}
+}
+
+// damaged says an entry can't be read, and that setup replaces it.
+func damaged(what string) error {
+	return fixable(nil, what+" is damaged", "Run "+ui.Code("deskhat setup")+" again to replace it.",
+		what+" is damaged; run deskhat setup again")
+}
 
 func because(err error, format string, args ...any) error {
 	return &reasonError{err: err, msg: fmt.Sprintf(format, args...)}

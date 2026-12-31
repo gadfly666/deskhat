@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/gadfly666/deskhat/internal/ui"
 )
 
 // DefaultTimeout bounds each call to a store tool unless the global git
@@ -49,7 +51,9 @@ func runTool(timeout time.Duration, name string, args []string, stdin string) (s
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", because(ErrTimeout, "%s did not answer within %s and was stopped; the token store may be waiting to be unlocked (the limit is deskhat.storeTimeout in the global git config)", name, timeout)
+		return "", fixable(ErrTimeout, fmt.Sprintf("%s did not answer within %s and was stopped", name, timeout),
+			"The token store may be waiting to be unlocked. To wait longer, raise the limit:\n"+ui.Code("git config --global deskhat.storeTimeout 120s"),
+			fmt.Sprintf("%s did not answer within %s and was stopped; the token store may be waiting to be unlocked (the limit is deskhat.storeTimeout in the global git config)", name, timeout))
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
