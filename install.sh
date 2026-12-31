@@ -14,7 +14,7 @@
 
 set -eu
 
-DESKHAT_VERSION="${DESKHAT_VERSION:-v0.1.1}"
+DESKHAT_VERSION="${DESKHAT_VERSION:-v0.2.0}"
 # Where releases are downloaded from; tests point it at a local server.
 DESKHAT_RELEASE_URL="${DESKHAT_RELEASE_URL:-https://github.com/gadfly666/deskhat/releases/download}"
 
